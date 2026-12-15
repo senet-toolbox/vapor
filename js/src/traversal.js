@@ -122,6 +122,15 @@ function keepsSvgAttribute(name) {
   return name === "id" || name === "class" || name === "style" || name === "role" || name === "tabindex" || name.startsWith("data-") || name.startsWith("aria-");
 }
 
+// Removes the element's style attribute. Chrome writes back an attribute
+// changed through `element.style` lazily, so after a property set there,
+// removing the attribute left `style=""` once the write caught up (more often
+// the less else read the element). Reading it first flushes that write.
+function removeStyleAttribute(element) {
+  element.getAttribute("style");
+  element.removeAttribute("style");
+}
+
 // Writes the element's inline style (`.inlineStyle`) as its node has it now.
 // A node with none removes the one vapor wrote before: an element a new page
 // reuses, or a state change that drops the style, keeps nothing of the old
@@ -133,7 +142,7 @@ function syncInlineStyle(element, uinode) {
   const next = ptr !== 0 ? readWasmString(ptr, wasmInstance.getInlineStyleLen(uinode.offset)) : null;
   if (next === null) {
     if (element.vaporInline !== undefined) {
-      element.removeAttribute("style");
+      removeStyleAttribute(element);
       element.vaporInline = undefined;
       // The transition held for a navigation was the old style's.
       element.vaporHeldTransition = undefined;
@@ -322,7 +331,7 @@ export function updateElement(element, uinode, force = false) {
           // Usually '' so class rules win. Setting it unchanged would leave
           // an empty style attribute on an element that has none.
           if (element.style.transition !== held) element.style.transition = held;
-          if (element.style.length === 0) element.removeAttribute("style");
+          if (element.style.length === 0) removeStyleAttribute(element);
         });
       }
     } else {

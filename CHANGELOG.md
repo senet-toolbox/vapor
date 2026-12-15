@@ -4,6 +4,18 @@ All notable changes to this project are documented here. This project follows
 [Semantic Versioning](https://semver.org/): breaking changes bump the major
 version and are listed with a migration note.
 
+## [3.12.7] — 2026-12-15
+
+### Fixed
+
+- An element the next page reused could keep an empty `style=""` where it
+  should have no style attribute, so the browser test for 3.12.2's fix
+  failed on CI and most local runs. Chrome writes back a style attribute
+  changed through `element.style` lazily: after the transition held over
+  a navigation was cleared, removing the attribute left `""` once that
+  write caught up, unless something had read the attribute in between.
+  The runtime now reads it before removing it.
+
 ## [3.12.6] — 2026-12-15
 
 ### Fixed
