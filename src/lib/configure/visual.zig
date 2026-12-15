@@ -186,7 +186,6 @@ pub fn configureVisual(ui_node: *UINode, style: *const Vapor.Style) u32 {
         Configuration.packed_visual.transitions = local_packed_transition;
     }
 
-
     if (Configuration.getOrPutAndUpdateHash(
         hash_v,
         types.PackedVisual,

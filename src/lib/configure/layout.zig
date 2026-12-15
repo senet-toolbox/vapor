@@ -84,7 +84,6 @@ pub fn configureResponsive(ui_node: *UINode, style: *const Vapor.Style) u32 {
 
     hash_r = std.hash.XxHash32.hash(0, std.mem.asBytes(&Configuration.packed_responsive));
 
-
     if (Configuration.getOrPutAndUpdateHash(
         hash_r,
         types.PackedResponsive,

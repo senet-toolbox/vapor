@@ -99,7 +99,6 @@ pub fn configureAnimations(ui_node: *UINode, elem_decl: ElemDecl) u32 {
 
     hash_a = std.hash.XxHash32.hash(0, std.mem.asBytes(&Configuration.packed_animations));
 
-
     if (Configuration.getOrPutAndUpdateHash(
         hash_a,
         types.PackedAnimations,
@@ -172,7 +171,6 @@ pub fn configureInteractive(ui_node: *UINode, style: *const Vapor.Style) u32 {
             Configuration.packed_interactive.hover_transform = packed_transform;
         }
     }
-
 
     if (Configuration.getOrPutAndUpdateHash(
         hash_i,
