@@ -81,11 +81,9 @@ const configureInteractive = MotionModule.configureInteractive;
 
 pub var inherited_color: ?Vapor.Types.Color = null;
 
-pub var hash_id: bool = false;
 /// Configures the node currently open in `ui_ctx` from `elem_decl`: assigns its
 /// id, packs its style and computes the hashes the reconciler compares.
 pub fn configure(ui_ctx: *UIContext, elem_decl: ElemDecl) *UINode {
-    hash_id = false;
     const stack = ui_ctx.stack orelse @panic("vapor: a component was created outside a render function");
     const current_open = stack.ptr orelse @panic("vapor: a component was created outside a render function");
     const parent = current_open.parent orelse @panic("vapor: element has no parent");
@@ -215,10 +213,6 @@ pub fn configure(ui_ctx: *UIContext, elem_decl: ElemDecl) *UINode {
         target_packed_visual = .{};
 
         current_open.packed_field_ptrs = PackedFieldPtrs{};
-        if (s.style_id != null) {
-            hash_id = true;
-            current_open.class = s.style_id.?;
-        }
 
         var additional_classes: ?[]const u8 = null;
 
@@ -264,37 +258,33 @@ pub fn configure(ui_ctx: *UIContext, elem_decl: ElemDecl) *UINode {
             }
         }
 
-        if (s.style_id != null) {
-            const class = current_open.class.?;
-            const new_class_hash = hashKey(class);
-            if (Vapor.class_cache.defineOnce(new_class_hash)) {
-                Vapor.generator.writeNodeStyle(current_open);
-            }
-        } else {
-            if (2316552965 == current_open.style_hash) {
-                markStyleGroups(&current_open.packed_field_ptrs.?, .{ 0, hash_l, hash_p, hash_mp, hash_v, hash_a, hash_i, hash_t, hash_r, hash_tv });
-                current_open.class = "";
-                current_open.style_hash = 0;
-                break :outer_style;
-            }
-            // This adds 2ms for 10000 nodes
-            buildClassString(
-                &current_open.packed_field_ptrs.?,
-                current_open,
-                hash_l,
-                hash_p,
-                hash_mp,
-                hash_v,
-                hash_a,
-                hash_i,
-                hash_t,
-                hash_r,
-                hash_tv,
-                additional_classes,
-            ) catch |err| {
-                Vapor.report.err("Could not build class string {any}", .{err});
-            };
+        // No style of its own and no `.class`: no class attribute. (The
+        // runtime reads none for a style hash of 0.)
+        if (s.style_id == null and 2316552965 == current_open.style_hash) {
+            markStyleGroups(&current_open.packed_field_ptrs.?, .{ 0, hash_l, hash_p, hash_mp, hash_v, hash_a, hash_i, hash_t, hash_r, hash_tv });
+            current_open.class = "";
+            current_open.style_hash = 0;
+            break :outer_style;
         }
+        // This adds 2ms for 10000 nodes
+        buildClassString(
+            &current_open.packed_field_ptrs.?,
+            current_open,
+            hash_l,
+            hash_p,
+            hash_mp,
+            hash_v,
+            hash_a,
+            hash_i,
+            hash_t,
+            hash_r,
+            hash_tv,
+            s.style_id,
+            additional_classes,
+        ) catch |err| {
+            Vapor.report.err("Could not build class string {any}", .{err});
+        };
+        Vapor.generator.writeInheritedHover(current_open);
     }
 
     foldClassIntoStyleHash(current_open);
@@ -316,7 +306,6 @@ pub fn configure(ui_ctx: *UIContext, elem_decl: ElemDecl) *UINode {
 
 /// Like `configure`, for a node the builder already holds.
 pub fn configureByNode(ui_node: ?*UINode, elem_decl: ElemDecl) *UINode {
-    hash_id = false;
     const current_open = ui_node orelse @panic("vapor: configure called without a node");
     const parent = current_open.parent orelse @panic("vapor: element has no parent");
     const style = elem_decl.style orelse @panic("vapor: configureByNode called without a style");
@@ -530,10 +519,6 @@ pub fn configureByNode(ui_node: ?*UINode, elem_decl: ElemDecl) *UINode {
     target_packed_visual = .{};
 
     current_open.packed_field_ptrs = PackedFieldPtrs{};
-    if (style.style_id != null) {
-        hash_id = true;
-        current_open.class = style.style_id.?;
-    }
 
     var additional_classes: ?[]const u8 = null;
 
@@ -579,31 +564,25 @@ pub fn configureByNode(ui_node: ?*UINode, elem_decl: ElemDecl) *UINode {
         }
     }
 
-    if (style.style_id != null) {
-        const class = current_open.class.?;
-        const new_class_hash = hashKey(class);
-        if (Vapor.class_cache.defineOnce(new_class_hash)) {
-            Vapor.generator.writeNodeStyle(current_open);
-        }
-    } else {
-        // This adds 2ms for 10000 nodes
-        buildClassString(
-            &current_open.packed_field_ptrs.?,
-            current_open,
-            hash_l,
-            hash_p,
-            hash_mp,
-            hash_v,
-            hash_a,
-            hash_i,
-            hash_t,
-            hash_r,
-            hash_tv,
-            additional_classes,
-        ) catch |err| {
-            Vapor.report.err("Could not build class string {any}", .{err});
-        };
-    }
+    // This adds 2ms for 10000 nodes
+    buildClassString(
+        &current_open.packed_field_ptrs.?,
+        current_open,
+        hash_l,
+        hash_p,
+        hash_mp,
+        hash_v,
+        hash_a,
+        hash_i,
+        hash_t,
+        hash_r,
+        hash_tv,
+        style.style_id,
+        additional_classes,
+    ) catch |err| {
+        Vapor.report.err("Could not build class string {any}", .{err});
+    };
+    Vapor.generator.writeInheritedHover(current_open);
 
     foldClassIntoStyleHash(current_open);
     current_open.state_type = elem_decl.state_type;
@@ -623,7 +602,6 @@ pub fn configureByNode(ui_node: ?*UINode, elem_decl: ElemDecl) *UINode {
 
 /// Like `configureByNode`, without style packing (text field `.plain()`).
 pub fn configurePlainByNode(ui_node: ?*UINode, elem_decl: ElemDecl) *UINode {
-    hash_id = false;
     const current_open = ui_node orelse @panic("vapor: configure called without a node");
     const parent = current_open.parent orelse @panic("vapor: element has no parent");
     inherited_color = null;

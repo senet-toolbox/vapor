@@ -435,6 +435,8 @@ pub fn buildClassString(
     hash_t: u32,
     hash_r: u32,
     hash_tv: u32,
+    /// `.class(...)`: written first, then the generated classes.
+    user_class: ?[]const u8,
     additional_classes: ?[]const u8,
 ) !void {
     const hashes = [10]u32{ 0, hash_l, hash_p, hash_m, hash_v, hash_a, hash_i, hash_t, hash_r, hash_tv };
@@ -443,7 +445,7 @@ pub fn buildClassString(
     // hashes, the node's own classes and the edge classes.
     var combined: u32 = 0;
     inline for (hashes) |h| combined = combined *% 31 +% h;
-    if (current_open.class) |class| combined = combined *% 31 +% std.hash.XxHash32.hash(1, class);
+    if (user_class) |class| combined = combined *% 31 +% std.hash.XxHash32.hash(1, class);
     if (additional_classes) |extra| combined = combined *% 31 +% std.hash.XxHash32.hash(2, extra);
 
     const used = usedGroups(field_ptrs, hashes);
@@ -461,7 +463,7 @@ pub fn buildClassString(
     var writer_buf: [512]u8 = undefined;
     writer.init(&writer_buf);
 
-    if (current_open.class) |class| {
+    if (user_class) |class| {
         writer.write(class) catch return error.CouldNotAllocate;
         writer.writeByte(' ') catch return error.CouldNotAllocate;
     }

@@ -134,30 +134,22 @@ function addFocusVisibleRule(nodePtr, selector) {
   }
 }
 
-/** Writes the rules of a class the app named (`style_id`): its style, the
- * rule it gives its children, its hover style and its focus style. */
-function addNamedRules(nodePtr, className) {
-  const selector = `.${className}`;
-  appendRule(selector, `${selector} { ${readCss(wasmInstance.getStyle(nodePtr), () => wasmInstance.getStyleLen())} }`);
-
-  const inherited = readCss(wasmInstance.getInheritedStyle(nodePtr), () => wasmInstance.getInheritedLen());
-  if (inherited.length > 0) {
-    const inheritedSelector = inherited.slice(0, inherited.indexOf("{")).trim();
-    if (!styleRuleCache.has(inheritedSelector)) appendRule(inheritedSelector, inherited);
+/** Writes the rules `.inheritHover` gives the node's children, selected by
+ * their classes, that the sheet does not have yet. */
+function addInheritedHoverRules(nodePtr) {
+  const css = readCss(wasmInstance.getInheritedStyle(nodePtr), () => wasmInstance.getInheritedLen());
+  if (css.length === 0) return;
+  const parsed = new CSSStyleSheet();
+  parsed.replaceSync(css);
+  for (const rule of parsed.cssRules) {
+    if (!styleRuleCache.has(rule.selectorText)) appendRule(rule.selectorText, rule.cssText);
   }
-
-  const hover = readCss(wasmInstance.getVisualStyle(nodePtr, 0), () => wasmInstance.getVisualLen());
-  const hoverSelector = `${selector}:hover`;
-  if (hover.length > 0 || styleRuleCache.has(hoverSelector)) {
-    replaceRule(hoverSelector, `${hoverSelector} { ${hover} }`);
-  }
-  addFocusVisibleRule(nodePtr, selector);
 }
 
 /**
  * Sets an element's class attribute, first adding any rule its classes need.
- * A class the app named is rewritten each time, since its style can change
- * under the same name.
+ * A class the app added with `.class` is only a name: its rules are the
+ * app's own.
  */
 export function updateComponentStyle(nodePtr, classAttribute, _unused, element) {
   if (classAttribute.length === 0) {
@@ -172,21 +164,12 @@ export function updateComponentStyle(nodePtr, classAttribute, _unused, element) 
   }
 
   for (const className of classAttribute.split(" ")) {
-    if (className.length === 0) continue;
     const generated = generatedClass(className);
-    const selector = `.${className}${generated?.[3] ?? ""}`;
-
-    if (!styleRuleCache.has(selector)) {
-      if (generated) {
-        addGeneratedRule(nodePtr, className, generated);
-      } else {
-        addNamedRules(nodePtr, className);
-      }
-    } else if (!generated && element.localName !== "i") {
-      const css = readCss(wasmInstance.getStyle(nodePtr), () => wasmInstance.getStyleLen());
-      replaceRule(selector, `${selector} { ${css} }`);
-    }
+    if (!generated) continue;
+    const selector = `.${className}${generated[3] ?? ""}`;
+    if (!styleRuleCache.has(selector)) addGeneratedRule(nodePtr, className, generated);
   }
+  addInheritedHoverRules(nodePtr);
 
   processedStyleIds.add(classAttribute);
   element.setAttribute("class", classAttribute);

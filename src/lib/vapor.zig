@@ -52,7 +52,6 @@ pub var Timer = struct {
     commit_time: f64 = 0,
     total_time: f64 = 0,
 }{};
-const getStyle = @import("style_compiler.zig").getStyle;
 const StyleCompiler = @import("style_compiler.zig");
 const utils = @import("utils.zig");
 const getAriaLabel = utils.getAriaLabel;

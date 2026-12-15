@@ -47,69 +47,15 @@ pub fn injectCSS(css: []const u8) void {
 // -----------------------------------------------------------------------------
 // These functions are already simple, single-purpose wrappers.
 
-fn writeCss(_: *Generator, node: *UINode, _: []const u8) void {
-    writer.writeByte('{') catch {};
-    writer.writeByte('\n') catch {};
-    StyleWriter.generateStylePass(node, &writer);
-    writer.writeByte('}') catch {};
-    writer.writeByte('\n') catch {};
-
-    // This area checks if the current node has a hover style
-    // if it does, we then check if the children of the node inherit the hover style
-    if (node.packed_field_ptrs) |packed_field_ptrs| {
-        if (packed_field_ptrs.interactive_ptr) |interactive_ptr| {
-            if (interactive_ptr.has_hover) {
-                writer.writeByte('.') catch {};
-                writer.write(node.class.?) catch {};
-                writer.write(":hover") catch {};
-                writer.write("{\n") catch {};
-
-                const hover = interactive_ptr.hover;
-                StyleWriter.generateVisual(&hover, &writer);
-                writer.writeByte('}') catch {};
-                writer.writeByte('\n') catch {};
-
-                // Now we write the inherited styles for the children
-                // in the form or .class:hover .child_class {}
-                // We write the inherited styles for the children
-                if (node.children_count > 0) {
-                    writer.writeByte('.') catch {};
-                    writer.write(node.class.?) catch {};
-                    writer.write(":hover") catch {};
-                    var children = node.children();
-                    while (children.next()) |child| {
-                        if (child.hover_style_fields) |fields| {
-                            if (child.class) |class| {
-                                writer.writeByte(' ') catch {};
-                                writer.writeByte('.') catch {};
-                                writer.write(class) catch {};
-
-                                writer.write("{\n") catch {};
-                                for (fields.*) |field| {
-                                    StyleWriter.writeStyleField(field, &hover, &writer);
-                                }
-                                writer.writeByte('}') catch {};
-                                writer.writeByte('\n') catch {};
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-/// The `:focus-visible` rule of a named class, after its hover rules.
-fn writeFocusVisible(node: *UINode, selector: []const u8) void {
-    const packed_field_ptrs = node.packed_field_ptrs orelse return;
-    const interactive_ptr = packed_field_ptrs.interactive_ptr orelse return;
-    if (!interactive_ptr.has_focus_visible) return;
-    writer.writeByte('.') catch {};
-    writer.write(selector) catch {};
-    writer.write(":focus-visible{\n") catch {};
-    StyleWriter.generateVisual(&interactive_ptr.focus_visible, &writer);
-    writer.writeByte('}') catch {};
-    writer.writeByte('\n') catch {};
+/// `.inheritHover`'s rules for `node`'s children, once each (see
+/// `StyleWriter.writeInheritedHoverRules`), for the first render and
+/// prerendered pages; later renders add theirs through the runtime.
+pub fn writeInheritedHover(gen: *Generator, node: *UINode) void {
+    var buffer: [4096]u8 = undefined;
+    writer.init(buffer[0..]);
+    if (!StyleWriter.writeInheritedHoverRules(node, &writer)) return;
+    if (!Vapor.class_cache.defineOnce(std.hash.XxHash32.hash(3, writer.buffer[0..writer.pos]))) return;
+    appendWriterToGenerator(gen);
 }
 
 fn writeLayout(layout_ptr: *const Types.PackedLayout) void {
@@ -214,20 +160,6 @@ fn writeCommonStyleGroup(
         write_fn(value_ptr); // Call the specific function (e.g., writeLayout)
         gen.writeToGlobal();
     }
-}
-
-/// NEW: This helper consolidates the repeated logic in `writeNodeStyle`.
-fn writeFullNodeRule(gen: *Generator, node: *UINode, selector: []const u8) void {
-    var buffer: [4096]u8 = undefined;
-    writer.init(buffer[0..]);
-
-    writer.writeByte('.') catch {};
-    writer.write(selector) catch {};
-
-    gen.writeCss(node, selector); // This writes the full { ...styles... } block
-    writeFocusVisible(node, selector);
-
-    appendWriterToGenerator(gen);
 }
 
 // -----------------------------------------------------------------------------
@@ -335,28 +267,6 @@ fn writeCommonStyleResponsive(
 
             writer.write("}\n") catch {};
             gen.writeToGlobal();
-        }
-    }
-}
-
-/// REFACTORED: Now uses the `writeFullNodeRule` helper.
-pub fn writeNodeStyle(gen: *Generator, node: *UINode) void {
-    const class = node.class;
-
-    if (class) |c| {
-        var tokenized = std.mem.tokenizeScalar(u8, c, ' ');
-        while (tokenized.next()) |token| {
-            if (contains(token, "gk")) {
-                // Generate the "fbc-..." selector
-                var fbc_buf: [256]u8 = undefined; // Buffer for UUID string
-                const fbc_selector = std.fmt.bufPrint(&fbc_buf, "fbc-{s}", .{node.uuid}) catch |err| {
-                    Vapor.report.err("css: uuid too long for a selector '{s}': {any}", .{ node.uuid, err });
-                    continue;
-                };
-                writeFullNodeRule(gen, node, fbc_selector);
-            } else if (token.len > 0) {
-                writeFullNodeRule(gen, node, token);
-            }
         }
     }
 }

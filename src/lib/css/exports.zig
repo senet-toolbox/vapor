@@ -122,63 +122,6 @@ pub export fn getResponsiveStyle(ptr: ?*UINode) ?[*]const u8 {
     return StyleCompiler.style_style.ptr;
 }
 
-pub export fn getStyle(ptr: ?*UINode) ?[*]const u8 {
-    const node_ptr = ptr orelse return null;
-    const packed_field_ptrs = node_ptr.packed_field_ptrs orelse return null;
-    // Use a fixed buffer with a fbs to build the CSS string
-    var writer: Writer = undefined;
-    writer.init(&StyleCompiler.css_buffer);
-
-    if (packed_field_ptrs.layout_ptr) |layout_ptr| {
-        StyleCompiler.generateLayout(layout_ptr, &writer);
-    }
-
-    if (packed_field_ptrs.position_ptr) |position_ptr| {
-        StyleCompiler.generatePositions(position_ptr, &writer);
-
-        if (node_ptr.type == .Anchor) {
-            const anchor_name = Vapor.string_table.get(position_ptr.anchor_name_handle);
-            if (anchor_name) |name| {
-                writer.write("position-anchor:--") catch {};
-                writer.write(name) catch {};
-                writer.write(";\n") catch {};
-            }
-        }
-    }
-
-    if (packed_field_ptrs.margins_paddings_ptr) |margin_paddings_ptr| {
-        StyleCompiler.generateMarginsPadding(margin_paddings_ptr, &writer);
-    }
-
-    if (packed_field_ptrs.animations_ptr) |animations_ptr| {
-        if (animations_ptr.has_animation_enter) {
-            if (Vapor.string_table.get(animations_ptr.animation_enter)) |name| anim: {
-                const animation = (if (Vapor.animations) |a| a.get(name) else null) orelse {
-                    Vapor.report.err("animation '{s}' is not defined; register it with Vapor.Animation before using it", .{name});
-                    break :anim;
-                };
-                writer.write("animation:") catch {};
-                StyleCompiler.generateAnimation(&animation, &writer);
-                writer.write(";\n") catch {};
-            }
-        }
-    }
-
-    if (packed_field_ptrs.visual_ptr) |visual_ptr| {
-        StyleCompiler.generateVisual(visual_ptr, &writer);
-    }
-
-    if (packed_field_ptrs.transforms_ptr) |transforms_ptr| {
-        StyleCompiler.generateTransforms(transforms_ptr, &writer);
-    }
-
-    // Return a pointer to the CSS string
-    const len: usize = writer.pos;
-    StyleCompiler.css_buffer[len] = 0;
-    StyleCompiler.style_style = StyleCompiler.css_buffer[0..len];
-    return StyleCompiler.style_style.ptr;
-}
-
 pub export fn getGlobalVariablesPtr() [*]const u8 {
     return StyleCompiler.global_style.ptr;
 }
@@ -244,54 +187,17 @@ export fn getVisualLen() usize {
 
 var inherited_style: []const u8 = "";
 
+/// `.inheritHover`'s rules for the node's children, for the runtime to add
+/// when it sets the node's class; null when there are none.
 export fn getInheritedStyle(ptr: ?*UINode) ?[*]const u8 {
     const node = ptr orelse return null;
-    const packed_fields = node.packed_field_ptrs orelse return null;
-
     var writer: Writer = undefined;
     writer.init(&StyleCompiler.css_buffer);
-    var did_write: bool = false;
-
-    // This area checks if the current node has a hover style
-    // if it does, we then check if the children of the node inherit the hover style
-    if (packed_fields.interactive_ptr) |interactive_ptr| {
-        if (interactive_ptr.has_hover) {
-            if (node.children_count > 0) {
-                const hover = interactive_ptr.hover;
-                writer.writeByte('.') catch {};
-                writer.write(node.class.?) catch {};
-                writer.write(":hover") catch {};
-                var children = node.children();
-                while (children.next()) |child| {
-                    if (child.hover_style_fields) |fields| {
-                        if (child.class) |class| {
-                            did_write = true;
-                            writer.writeByte(' ') catch {};
-                            writer.writeByte('.') catch {};
-                            writer.write(class) catch {};
-
-                            writer.write("{\n") catch {};
-                            for (fields.*) |field| {
-                                StyleCompiler.writeStyleField(field, &hover, &writer);
-                            }
-                            writer.writeByte('}') catch {};
-                            writer.writeByte('\n') catch {};
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    if (!did_write) {
-        return null;
-    }
+    if (!StyleCompiler.writeInheritedHoverRules(node, &writer)) return null;
     // Null-terminate the string
     const len: usize = writer.pos;
     StyleCompiler.css_buffer[len] = 0;
     inherited_style = StyleCompiler.css_buffer[0..len];
-
-    // Return a pointer to the CSS string
     return inherited_style.ptr;
 }
 

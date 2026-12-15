@@ -43,6 +43,47 @@ const ValuesModule = @import("css/values.zig");
 pub const writePropValue = ValuesModule.writePropValue;
 pub const colorToCSS = ValuesModule.colorToCSS;
 
+/// `.inheritHover`'s rules for `node`'s children: while `node` is hovered,
+/// each child that inherits fields takes them from `node`'s hover. Both are
+/// selected by their whole class list, which is all their style, so elements
+/// styled alike behave alike and no `.class` is needed. One rule per child;
+/// false when there are none.
+pub fn writeInheritedHoverRules(node: *UINode, writer: writer_t) bool {
+    if (node.children_count == 0) return false;
+    const packed_field_ptrs = node.packed_field_ptrs orelse return false;
+    const interactive_ptr = packed_field_ptrs.interactive_ptr orelse return false;
+    if (!interactive_ptr.has_hover) return false;
+    const parent_class = node.class orelse return false;
+    if (parent_class.len == 0) return false;
+
+    var wrote = false;
+    var children = node.children();
+    while (children.next()) |child| {
+        const fields = child.hover_style_fields orelse continue;
+        const child_class = child.class orelse continue;
+        if (child_class.len == 0) continue;
+        writeCompoundSelector(parent_class, writer);
+        writer.write(":hover ") catch {};
+        writeCompoundSelector(child_class, writer);
+        writer.write("{\n") catch {};
+        for (fields.*) |field| {
+            writeStyleField(field, &interactive_ptr.hover, writer);
+        }
+        writer.write("}\n") catch {};
+        wrote = true;
+    }
+    return wrote;
+}
+
+/// A class attribute, `a b c`, as the selector `.a.b.c`.
+fn writeCompoundSelector(class_list: []const u8, writer: writer_t) void {
+    var tokens = std.mem.tokenizeScalar(u8, class_list, ' ');
+    while (tokens.next()) |token| {
+        writer.writeByte('.') catch {};
+        writer.write(token) catch {};
+    }
+}
+
 /// Writes one style field (border, colour, ...) of `visual` as CSS.
 pub fn writeStyleField(field: Types.StyleFields, visual: *const Types.PackedVisual, writer: writer_t) void {
     switch (field) {
@@ -613,7 +654,6 @@ comptime {
     _ = ExportsModule;
 }
 pub const getResponsiveStyle = ExportsModule.getResponsiveStyle;
-pub const getStyle = ExportsModule.getStyle;
 pub const getGlobalVariablesPtr = ExportsModule.getGlobalVariablesPtr;
 pub const getGlobalVariablesLen = ExportsModule.getGlobalVariablesLen;
 pub const getVisualStyle = ExportsModule.getVisualStyle;
@@ -621,38 +661,6 @@ pub const getExitAnimationStyle = ExportsModule.getExitAnimationStyle;
 pub const getAnimationLen = ExportsModule.getAnimationLen;
 pub const getAnimationsPtr = ExportsModule.getAnimationsPtr;
 pub const getAnimationsLen = ExportsModule.getAnimationsLen;
-
-/// Writes every packed style group of a node.
-pub fn generateStylePass(ptr: ?*UINode, writer: *Writer) void {
-    const node_ptr = ptr orelse return;
-    const packed_field_ptrs = node_ptr.packed_field_ptrs orelse return;
-    // Use a fixed buffer with a fbs to build the CSS string
-
-    if (packed_field_ptrs.layout_ptr) |layout_ptr| {
-        generateLayout(layout_ptr, writer);
-    }
-
-    if (packed_field_ptrs.position_ptr) |position_ptr| {
-        generatePositions(position_ptr, writer);
-
-        if (node_ptr.type == .Anchor) {
-            const anchor_name = Vapor.string_table.get(position_ptr.anchor_name_handle);
-            if (anchor_name) |name| {
-                writer.write("position-anchor:--") catch {};
-                writer.write(name) catch {};
-                writer.write(";\n") catch {};
-            }
-        }
-    }
-
-    if (packed_field_ptrs.margins_paddings_ptr) |margin_paddings_ptr| {
-        generateMarginsPadding(margin_paddings_ptr, writer);
-    }
-
-    if (packed_field_ptrs.visual_ptr) |visual_ptr| {
-        generateVisual(visual_ptr, writer);
-    }
-}
 
 /// Writes one animation's shorthand: name, duration, easing, direction, count.
 pub fn generateAnimation(animation: *const Animation, writer: *Writer) void {

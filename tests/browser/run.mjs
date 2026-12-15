@@ -453,6 +453,41 @@ const tests = {
     await p.waitForText("left-count", "2/2");
   },
 
+  async "a class is added beside the element's own styles"(p) {
+    await p.goto("/classes");
+    await p.waitFor(`!!document.getElementById("ih-child")`, "classes page");
+    const width = (id) => p.evaluate(`getComputedStyle(document.getElementById("${id}")).width`);
+    const classes = (id) => p.evaluate(`[...document.getElementById("${id}").classList]`);
+    // A child's .inheritHover: the parent's hover colour reaches it.
+    const color = `getComputedStyle(document.getElementById("ih-child")).color`;
+    assertEqual(await p.evaluate(color), "rgb(0, 0, 0)", "the child's colour before the hover");
+    const box = await p.evaluate(`(() => { const r = document.getElementById("ih-parent").getBoundingClientRect(); return { x: r.x + 4, y: r.y + r.height - 4 }; })()`);
+    await p.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: box.x, y: box.y });
+    await p.waitFor(`${color} === "rgb(255, 0, 0)"`, "the child to take the parent's hover colour");
+    await p.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 0, y: 0 });
+    // A .class used to name the element's whole style, so every element
+    // given it took the first one's: three bars, one width.
+    assertEqual([await width("bar-1"), await width("bar-2"), await width("bar-3")], ["10px", "20px", "30px"], "the bars' widths");
+    await p.click("grow-bar");
+    await p.waitFor(`getComputedStyle(document.getElementById("bar-1")).width === "20px"`, "bar-1 to grow");
+    assertEqual([await width("bar-2"), await width("bar-3")], ["20px", "30px"], "the other bars after bar-1 grew");
+    for (const id of ["bar-1", "bar-2", "bar-3"]) {
+      const list = await classes(id);
+      assert(list.includes("bar") && list.length > 1, `#${id} has bar and its own classes: ${JSON.stringify(list)}`);
+    }
+    const multi = await classes("multi");
+    assert(multi.includes("multi-a") && multi.includes("multi-b") && multi.length > 2, `#multi classes ${JSON.stringify(multi)}`);
+    assertEqual(await width("multi"), "44px", "#multi's width");
+    assertEqual((await classes("bare"))[0], "only-class", "#bare's first class");
+    // The user's classes are only names: vapor writes no rules for them,
+    // other than the hover a child inherits.
+    const selectors = await p.evaluate(`[...document.styleSheets, ...document.adoptedStyleSheets].flatMap((s) => [...s.cssRules]).map((r) => r.selectorText ?? "")`);
+    for (const name of ["bar", "multi-a", "multi-b", "only-class"]) {
+      assert(!selectors.some((sel) => sel.split(/[\s,:]+/).includes(`.${name}`)), `a rule for .${name}: ${selectors.filter((sel) => sel.includes(name))}`);
+    }
+
+  },
+
   async "unused CSS rules are removed and responsive rules insert"(p) {
     await p.goto("/styles");
     await p.waitFor(`!!document.getElementById("styled")`, "styles page");

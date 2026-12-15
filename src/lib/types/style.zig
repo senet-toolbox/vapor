@@ -197,7 +197,8 @@ pub const Style = struct {
     /// duplicate ids on the same page are considered undefined behaviour
     id: ?[]const u8 = null,
 
-    /// Class-like identifier for grouping styles
+    /// Classes `.class(...)` adds to the element's class attribute, before
+    /// the ones generated from its style.
     style_id: ?[]const u8 = null,
 
     /// Positioning method (static, relative, absolute, fixed)

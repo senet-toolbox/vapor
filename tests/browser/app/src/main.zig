@@ -40,6 +40,7 @@ pub export fn init() void {
     Vapor.Page(.{ .route = "/leave" }, leavePage, null);
     Vapor.Page(.{ .route = "/left" }, leftPage, null);
     Vapor.Page(.{ .route = "/styles" }, stylesPage, null);
+    Vapor.Page(.{ .route = "/classes" }, classesPage, null);
     Vapor.Page(.{ .route = "/listeners" }, listenersPage, null);
     Vapor.Page(.{ .route = "/resize" }, resizePage, null);
     Vapor.Page(.{ .route = "/responsive" }, responsivePage, null);
@@ -234,6 +235,38 @@ fn stylesPage() void {
             .responsive(.mobile, .{ .child_gap = 4 })
             .responsive(.desktop, .{ .child_gap = 8 })
             .end();
+    });
+}
+
+// ── /classes : a class is added beside the element's own styles ───────────
+
+var bar_step: f32 = 0;
+
+fn growBar() void {
+    bar_step += 10;
+}
+
+fn classesPage() void {
+    Box().id("classes-page").children({
+        Button(growBar, .{}).id("grow-bar").children({
+            Text("Grow").end();
+        });
+        // One class, three widths: each bar keeps its own.
+        Box().id("bar-1").class("bar").width(.px(10 + bar_step)).height(.px(4)).end();
+        Box().id("bar-2").class("bar").width(.px(20)).height(.px(4)).end();
+        Box().id("bar-3").class("bar").width(.px(30)).height(.px(4)).end();
+        // Several classes in one string, as for rules injected by hand.
+        Box().id("multi").class("multi-a multi-b").width(.px(44)).height(.px(4)).end();
+        // A class on an element with only the default style.
+        Box().id("bare").class("only-class").end();
+        // A child's .inheritHover follows its parent's hover, by their classes.
+        Box().id("ih-parent")
+            .class("ih-parent")
+            .size(.hw(.px(40), .px(120)))
+            .hover(.{ .text_color = .hex("#ff0000") })
+            .children({
+            Text("hover").id("ih-child").class("ih-child").inheritHover(&.{.text_color}).end();
+        });
     });
 }
 

@@ -42,15 +42,6 @@ pub fn configureTransforms(ui_node: *UINode, style: *const Vapor.Style) u32 {
         return hash_t;
     }
 
-    if (Configuration.hash_id) {
-        if (Vapor.arena(.frame).create(types.PackedTransforms)) |packed_transforms_ptr| {
-            packed_transforms_ptr.* = Configuration.packed_transforms;
-            ui_node.packed_field_ptrs.?.transforms_ptr = packed_transforms_ptr;
-        } else |err| {
-            Vapor.report.err("style: could not allocate, node renders without this group: {any}", .{err});
-        }
-        return hash_t;
-    }
     if (Configuration.getOrPutAndUpdateHash(
         hash_t,
         types.PackedTransforms,
@@ -108,15 +99,6 @@ pub fn configureAnimations(ui_node: *UINode, elem_decl: ElemDecl) u32 {
 
     hash_a = std.hash.XxHash32.hash(0, std.mem.asBytes(&Configuration.packed_animations));
 
-    if (Configuration.hash_id) {
-        if (Vapor.arena(.frame).create(types.PackedAnimations)) |packed_animations_ptr| {
-            packed_animations_ptr.* = Configuration.packed_animations;
-            ui_node.packed_field_ptrs.?.animations_ptr = packed_animations_ptr;
-        } else |err| {
-            Vapor.report.err("style: could not allocate, node renders without this group: {any}", .{err});
-        }
-        return hash_a;
-    }
 
     if (Configuration.getOrPutAndUpdateHash(
         hash_a,
@@ -191,15 +173,6 @@ pub fn configureInteractive(ui_node: *UINode, style: *const Vapor.Style) u32 {
         }
     }
 
-    if (Configuration.hash_id) {
-        if (Vapor.arena(.frame).create(types.PackedInteractive)) |packed_interactive_ptr| {
-            packed_interactive_ptr.* = Configuration.packed_interactive;
-            ui_node.packed_field_ptrs.?.interactive_ptr = packed_interactive_ptr;
-        } else |err| {
-            Vapor.report.err("style: could not allocate, node renders without this group: {any}", .{err});
-        }
-        return hash_i;
-    }
 
     if (Configuration.getOrPutAndUpdateHash(
         hash_i,

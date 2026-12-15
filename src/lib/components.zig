@@ -1017,7 +1017,9 @@ pub const ComponentBuilder = struct {
         return StyleMethods.morph(self, m);
     }
 
-    /// Adds a CSS class, for rules you inject yourself.
+    /// Adds a CSS class, for rules you inject yourself, beside the classes of
+    /// the element's own style; several go space-separated. Elements sharing
+    /// a class keep their own styles.
     pub inline fn class(self: *const Self, class_name: []const u8) Self {
         return StyleMethods.class(self, class_name);
     }

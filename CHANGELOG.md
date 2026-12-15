@@ -4,6 +4,21 @@ All notable changes to this project are documented here. This project follows
 [Semantic Versioning](https://semver.org/): breaking changes bump the major
 version and are listed with a migration note.
 
+## [3.12.4] — 2026-12-15
+
+### Fixed
+
+- `.class("x")` named the element's whole style instead of adding a class:
+  vapor wrote the style under `.x`, and the runtime rewrote that rule
+  whenever another element with the class rendered, so every element
+  given `x` took one element's style. Three bars with one class and three
+  widths showed one width. The class is now added before the generated
+  ones, and vapor writes no rule for it. A class string with spaces adds
+  each class.
+- `.inheritHover` relied on that named rule. Its rule now selects the
+  parent and the child by their whole class lists, so it works with or
+  without a `.class`.
+
 ## [3.12.3] — 2026-11-17
 
 ### Fixed
