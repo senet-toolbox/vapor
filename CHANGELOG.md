@@ -4,6 +4,20 @@ All notable changes to this project are documented here. This project follows
 [Semantic Versioning](https://semver.org/): breaking changes bump the major
 version and are listed with a migration note.
 
+## [3.12.6] — 2026-12-15
+
+### Fixed
+
+- `.minWidth`, `.maxWidth`, `.minHeight` and `.maxHeight` took the place
+  of the width or height instead of bounding it, so of
+  `.width(.percent(100)).maxWidth(.px(1200))` only the call made last
+  counted: a column meant to fill a phone shrank to its content, and
+  ryven's overview cards lost their `width: 100%`. A bound is now kept
+  beside the size (`Size.min_width` and the like) and written as its own
+  `min-`/`max-` property; `.size(...)` keeps a bound set before it. A
+  bound with no width or height beside it still keeps the element from
+  shrinking, as before.
+
 ## [3.12.5] — 2026-12-15
 
 ### Fixed

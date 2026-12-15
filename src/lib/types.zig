@@ -142,6 +142,7 @@ pub const Direction = SizingModule.Direction;
 pub const SizingType = SizingModule.SizingType;
 pub const SizingConstraint = SizingModule.SizingConstraint;
 pub const Size = SizingModule.Size;
+pub const Bound = SizingModule.Bound;
 pub const Sizing = SizingModule.Sizing;
 pub const SizeType = SizingModule.SizeType;
 pub const PosType = SizingModule.PosType;

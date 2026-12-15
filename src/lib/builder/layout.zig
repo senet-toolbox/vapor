@@ -246,7 +246,15 @@ pub fn showOn(self: *const Self, platform: types.Platform) Self {
 
 pub fn size(self: *const Self, dim: types.Size) Self {
     var n = self.*;
-    n._size = dim;
+    var next = dim;
+    // A bound set by .minWidth and the like stays unless `dim` sets its own.
+    if (n._size) |previous| {
+        if (next.min_width.unit == .none) next.min_width = previous.min_width;
+        if (next.max_width.unit == .none) next.max_width = previous.max_width;
+        if (next.min_height.unit == .none) next.min_height = previous.min_height;
+        if (next.max_height.unit == .none) next.max_height = previous.max_height;
+    }
+    n._size = next;
     return n;
 }
 
@@ -271,39 +279,27 @@ pub fn width(self: *const Self, length: types.Sizing) Self {
     return n;
 }
 
+/// CSS `min-width`, beside the width: `.px(n)` or `.percent(n)`.
 pub fn minWidth(self: *const Self, min: types.Sizing) Self {
     var n = self.*;
-    const sizing: types.Sizing = switch (min.type) {
-        .percent => .{ .type = .min_percent, .size = min.size },
-        .fixed => .{ .type = .min_px, .size = min.size },
-        else => {
-            Vapor.report.err("minWidth: only .percent and .px sizes are supported; ignored", .{});
-            return self.*;
-        },
+    const bound = types.Bound.from(min) orelse {
+        Vapor.report.err("minWidth: only .percent and .px sizes are supported; ignored", .{});
+        return self.*;
     };
-    if (n._size == null) {
-        n._size = .{ .width = sizing };
-    } else {
-        n._size.?.width = sizing;
-    }
+    if (n._size == null) n._size = .{};
+    n._size.?.min_width = bound;
     return n;
 }
 
+/// CSS `max-width`, beside the width: `.px(n)` or `.percent(n)`.
 pub fn maxWidth(self: *const Self, max: types.Sizing) Self {
     var n = self.*;
-    const sizing: types.Sizing = switch (max.type) {
-        .percent => .{ .type = .max_percent, .size = max.size },
-        .fixed => .{ .type = .max_px, .size = max.size },
-        else => {
-            Vapor.report.err("maxWidth: only .percent and .px sizes are supported; ignored", .{});
-            return self.*;
-        },
+    const bound = types.Bound.from(max) orelse {
+        Vapor.report.err("maxWidth: only .percent and .px sizes are supported; ignored", .{});
+        return self.*;
     };
-    if (n._size == null) {
-        n._size = .{ .width = sizing };
-    } else {
-        n._size.?.width = sizing;
-    }
+    if (n._size == null) n._size = .{};
+    n._size.?.max_width = bound;
     return n;
 }
 
@@ -317,39 +313,27 @@ pub fn height(self: *const Self, length: types.Sizing) Self {
     return n;
 }
 
+/// CSS `min-height`, beside the height: `.px(n)` or `.percent(n)`.
 pub fn minHeight(self: *const Self, min: types.Sizing) Self {
     var n = self.*;
-    const sizing: types.Sizing = switch (min.type) {
-        .percent => .{ .type = .min_percent, .size = min.size },
-        .fixed => .{ .type = .min_px, .size = min.size },
-        else => {
-            Vapor.report.err("minHeight: only .percent and .px sizes are supported; ignored", .{});
-            return self.*;
-        },
+    const bound = types.Bound.from(min) orelse {
+        Vapor.report.err("minHeight: only .percent and .px sizes are supported; ignored", .{});
+        return self.*;
     };
-    if (n._size == null) {
-        n._size = .{ .height = sizing };
-    } else {
-        n._size.?.height = sizing;
-    }
+    if (n._size == null) n._size = .{};
+    n._size.?.min_height = bound;
     return n;
 }
 
+/// CSS `max-height`, beside the height: `.px(n)` or `.percent(n)`.
 pub fn maxHeight(self: *const Self, max: types.Sizing) Self {
     var n = self.*;
-    const sizing: types.Sizing = switch (max.type) {
-        .percent => .{ .type = .max_percent, .size = max.size },
-        .fixed => .{ .type = .max_px, .size = max.size },
-        else => {
-            Vapor.report.err("maxHeight: only .percent and .px sizes are supported; ignored", .{});
-            return self.*;
-        },
+    const bound = types.Bound.from(max) orelse {
+        Vapor.report.err("maxHeight: only .percent and .px sizes are supported; ignored", .{});
+        return self.*;
     };
-    if (n._size == null) {
-        n._size = .{ .height = sizing };
-    } else {
-        n._size.?.height = sizing;
-    }
+    if (n._size == null) n._size = .{};
+    n._size.?.max_height = bound;
     return n;
 }
 

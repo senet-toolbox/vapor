@@ -38,9 +38,32 @@ pub const SizingConstraint = packed struct {
     preferred: f32 = 0,
 };
 
+/// A `min-` or `max-` bound on a width or height, beside the size itself.
+pub const Bound = packed struct {
+    value: f32 = 0,
+    unit: Unit = .none,
+
+    pub const Unit = enum(u2) { none, px, percent };
+
+    /// `.px(n)` or `.percent(n)` as a bound; null for any other sizing.
+    pub fn from(sizing: Sizing) ?Bound {
+        return switch (sizing.type) {
+            .fixed => .{ .value = sizing.size.min, .unit = .px },
+            .percent => .{ .value = sizing.size.min, .unit = .percent },
+            else => null,
+        };
+    }
+};
+
 pub const Size = packed struct {
     width: Sizing = .{},
     height: Sizing = .{},
+    /// Set by `.minWidth`, `.maxWidth`, `.minHeight` and `.maxHeight`, and
+    /// kept beside `width` and `height` rather than in place of them.
+    min_width: Bound = .{},
+    max_width: Bound = .{},
+    min_height: Bound = .{},
+    max_height: Bound = .{},
     pub const full = Size{ .width = .percent(100), .height = .percent(100) };
     pub const expand = Size{ .width = .expand, .height = .expand };
     /// `size` pixels wide and high.

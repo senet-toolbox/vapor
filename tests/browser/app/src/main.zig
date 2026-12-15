@@ -42,6 +42,7 @@ pub export fn init() void {
     Vapor.Page(.{ .route = "/styles" }, stylesPage, null);
     Vapor.Page(.{ .route = "/classes" }, classesPage, null);
     Vapor.Page(.{ .route = "/section" }, sectionPage, null);
+    Vapor.Page(.{ .route = "/sizes" }, sizesPage, null);
     Vapor.Page(.{ .route = "/listeners" }, listenersPage, null);
     Vapor.Page(.{ .route = "/resize" }, resizePage, null);
     Vapor.Page(.{ .route = "/responsive" }, responsivePage, null);
@@ -285,6 +286,21 @@ fn sectionPage() void {
             Box().id("sec-c").size(.hw(.px(10), .px(40))).end();
             Box().id("sec-d").size(.hw(.px(10), .px(40))).end();
         });
+    });
+}
+
+// ── /sizes : a min or max bound sits beside the width or height ───────────
+
+fn sizesPage() void {
+    // 400 by 400, so a percent is of something.
+    Vapor.Stack().id("sizes-box").size(.hw(.px(400), .px(400))).children({
+        Box().id("capped").width(.percent(100)).maxWidth(.px(200)).height(.px(4)).end();
+        Box().id("capped-first").maxWidth(.px(150)).width(.percent(100)).height(.px(4)).end();
+        Box().id("floored").width(.px(10)).minWidth(.px(60)).height(.px(4)).end();
+        Box().id("max-only").maxWidth(.px(80)).height(.px(4)).end();
+        Box().id("sized").maxWidth(.px(120)).size(.hw(.px(4), .percent(100))).end();
+        Box().id("tall").width(.px(4)).height(.px(10)).minHeight(.px(30)).end();
+        Box().id("short").width(.px(4)).height(.percent(100)).maxHeight(.px(50)).end();
     });
 }
 

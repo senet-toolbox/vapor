@@ -502,6 +502,20 @@ const tests = {
     assertEqual([dLeft - cRight, dTop - cTop], [6, 0], "#sec-d's gap beside #sec-c, and its offset");
   },
 
+  async "a min or max width or height sits beside the width or height"(p) {
+    await p.goto("/sizes");
+    await p.waitFor(`!!document.getElementById("short")`, "sizes page");
+    const size = (id) => p.evaluate(`(() => { const r = document.getElementById("${id}").getBoundingClientRect(); return [r.width, r.height]; })()`);
+    // A bound took the width's place, so the one set last won: 100% or the max.
+    assertEqual((await size("capped"))[0], 200, "#capped: 100% wide, at most 200px");
+    assertEqual((await size("capped-first"))[0], 150, "#capped-first: at most 150px, then 100% wide");
+    assertEqual((await size("floored"))[0], 60, "#floored: 10px wide, at least 60px");
+    assertEqual((await size("max-only"))[0], 80, "#max-only: at most 80px");
+    assertEqual((await size("sized"))[0], 120, "#sized: at most 120px, kept through .size");
+    assertEqual((await size("tall"))[1], 30, "#tall: 10px high, at least 30px");
+    assertEqual((await size("short"))[1], 50, "#short: 100% high, at most 50px");
+  },
+
   async "unused CSS rules are removed and responsive rules insert"(p) {
     await p.goto("/styles");
     await p.waitFor(`!!document.getElementById("styled")`, "styles page");

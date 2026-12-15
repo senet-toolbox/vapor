@@ -494,6 +494,16 @@ pub fn generateLayout(layout_ptr: *const Types.PackedLayout, writer: *Writer) vo
         }
     }
 
+    writeBound("min-width", size.min_width, writer);
+    writeBound("max-width", size.max_width, writer);
+    // A bound with no width beside it keeps the element from shrinking, as
+    // .minWidth and .maxWidth did when they took the width's place.
+    if (size.width.type == .none and (size.min_width.unit != .none or size.max_width.unit != .none)) {
+        if (layout_ptr.flex != .default and layout_ptr.column_count == 0) {
+            writer.write("flex-shrink: 0;\n") catch {};
+        }
+    }
+
     if (size.height.type != .none and size.height.type != .grow) {
         if (size.height.type == .clamp_px) {
             writer.write("max-height:") catch {};
@@ -554,6 +564,13 @@ pub fn generateLayout(layout_ptr: *const Types.PackedLayout, writer: *Writer) vo
             writer.write("flex: 1;\nmin-height: 0;\n") catch {};
         }
     }
+    writeBound("min-height", size.min_height, writer);
+    writeBound("max-height", size.max_height, writer);
+    if (size.height.type == .none and (size.min_height.unit != .none or size.max_height.unit != .none)) {
+        if (layout_ptr.flex != .default) {
+            writer.write("flex-shrink: 0;\n") catch {};
+        }
+    }
     const scroll = layout_ptr.scroll;
     switch (scroll.x) {
         .scroll => writer.write("overflow-x:scroll;\n") catch {},
@@ -572,6 +589,20 @@ pub fn generateLayout(layout_ptr: *const Types.PackedLayout, writer: *Writer) vo
     if (layout_ptr.aspect_ratio != .none) {
         writePropValue("aspect-ratio", .{ .tag = .aspect_ratio, .data = .{ .aspect_ratio = layout_ptr.aspect_ratio } }, writer);
     }
+}
+
+/// `property: value;` for a bound that is set, in its unit.
+fn writeBound(property: []const u8, bound: Types.Bound, writer: *Writer) void {
+    const unit = switch (bound.unit) {
+        .none => return,
+        .px => "px",
+        .percent => "%",
+    };
+    writer.write(property) catch {};
+    writer.writeByte(':') catch {};
+    writer.writeF32(bound.value) catch {};
+    writer.write(unit) catch {};
+    writer.write(";\n") catch {};
 }
 
 /// Writes a node's packed position as CSS declarations.
