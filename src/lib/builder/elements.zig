@@ -124,13 +124,14 @@ pub fn Form(submit: anytype, args: anytype) Self {
     return Self{ ._ui_node = ui_node, ._elem_type = .Form, ._returns_close = true };
 }
 
-/// `<section>`.
+/// `<section>`, laid out like a `Stack`: a column unless given a direction.
 pub fn Section() Self {
     const ui_node = LifeCycle.open(.{ .state_type = Self._state_type, .elem_type = .Intersection }) orelse {
         Vapor.report.err("Could not add component to lifecycle {any}", .{error.CouldNotAllocate});
         @panic("vapor: Could not add component to lifecycle");
     };
-    return Self{ ._ui_node = ui_node, ._elem_type = .Intersection, ._returns_close = true };
+    ui_node.direction = .column;
+    return Self{ ._ui_node = ui_node, ._elem_type = .Intersection, ._direction = .column, ._returns_close = true };
 }
 
 /// `<ul>`. Put `ListItem`s in it.

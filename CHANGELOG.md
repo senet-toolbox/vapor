@@ -4,6 +4,15 @@ All notable changes to this project are documented here. This project follows
 [Semantic Versioning](https://semver.org/): breaking changes bump the major
 version and are listed with a migration note.
 
+## [3.12.5] — 2026-12-15
+
+### Fixed
+
+- A `Section()` was a block until it had a `.layout`, so its `.spacing`,
+  `.direction` and alignment did nothing: ryven's router panels set
+  `.direction(.column).spacing(16)` and got no gap. A `Section` is now
+  laid out like a `Stack`: flex, a column unless given a direction.
+
 ## [3.12.4] — 2026-12-15
 
 ### Fixed

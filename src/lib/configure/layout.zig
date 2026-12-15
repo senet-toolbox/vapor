@@ -40,7 +40,8 @@ pub fn configureLayouts(ui_node: *UINode, style: *const Vapor.Style) u32 {
             Configuration.packed_layout.flex = .flex;
             Configuration.packed_layout.layout = layout;
         }
-    } else if (ui_node.type == .FlexBox) {
+    } else if (ui_node.type == .FlexBox or ui_node.type == .Intersection) {
+        // A Box, Stack or Section is flex without a .layout.
         Configuration.packed_layout.flex = .flex;
     }
 

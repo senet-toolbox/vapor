@@ -41,6 +41,7 @@ pub export fn init() void {
     Vapor.Page(.{ .route = "/left" }, leftPage, null);
     Vapor.Page(.{ .route = "/styles" }, stylesPage, null);
     Vapor.Page(.{ .route = "/classes" }, classesPage, null);
+    Vapor.Page(.{ .route = "/section" }, sectionPage, null);
     Vapor.Page(.{ .route = "/listeners" }, listenersPage, null);
     Vapor.Page(.{ .route = "/resize" }, resizePage, null);
     Vapor.Page(.{ .route = "/responsive" }, responsivePage, null);
@@ -266,6 +267,23 @@ fn classesPage() void {
             .hover(.{ .text_color = .hex("#ff0000") })
             .children({
             Text("hover").id("ih-child").class("ih-child").inheritHover(&.{.text_color}).end();
+        });
+    });
+}
+
+// ── /section : a Section lays out its children like a Stack ───────────────
+
+fn sectionPage() void {
+    Box().id("section-page").children({
+        // No .layout: a column, with the spacing between its children.
+        Vapor.Section().id("sec-column").spacing(10).children({
+            Box().id("sec-a").size(.hw(.px(10), .px(40))).end();
+            Box().id("sec-b").size(.hw(.px(10), .px(40))).end();
+        });
+        // A row when asked for one.
+        Vapor.Section().id("sec-row").direction(.row).spacing(6).children({
+            Box().id("sec-c").size(.hw(.px(10), .px(40))).end();
+            Box().id("sec-d").size(.hw(.px(10), .px(40))).end();
         });
     });
 }

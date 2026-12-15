@@ -488,6 +488,20 @@ const tests = {
 
   },
 
+  async "a Section lays out its children in a column, spaced, like a Stack"(p) {
+    await p.goto("/section");
+    await p.waitFor(`!!document.getElementById("sec-d")`, "section page");
+    const box = (id) => p.evaluate(`(() => { const r = document.getElementById("${id}").getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; })()`);
+    assertEqual(await p.evaluate(`document.getElementById("sec-column").localName`), "section", "the element");
+    // A Section was a block until it had a .layout: its .spacing did nothing.
+    const [aLeft, , , aBottom] = await box("sec-a");
+    const [bLeft, bTop] = await box("sec-b");
+    assertEqual([bTop - aBottom, bLeft - aLeft], [10, 0], "#sec-b's gap below #sec-a, and its offset");
+    const [, cTop, cRight] = await box("sec-c");
+    const [dLeft, dTop] = await box("sec-d");
+    assertEqual([dLeft - cRight, dTop - cTop], [6, 0], "#sec-d's gap beside #sec-c, and its offset");
+  },
+
   async "unused CSS rules are removed and responsive rules insert"(p) {
     await p.goto("/styles");
     await p.waitFor(`!!document.getElementById("styled")`, "styles page");
