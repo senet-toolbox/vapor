@@ -1275,9 +1275,11 @@ fn rectOf(x: f64, y: f64, w: f64, h: f64) objc.Rect {
     return .{ .origin = .{ .x = x, .y = y }, .size = .{ .width = w, .height = h } };
 }
 
+/// An alpha past 1 is 1, as in CSS: themes write `.rgba(0, 0, 0, 255)`, which
+/// AppKit would draw almost clear.
 fn nsColor(color: Rgba) id {
     return send(id, objc.class("NSColor"), "colorWithSRGBRed:green:blue:alpha:", .{
-        @as(f64, @floatFromInt(color.r)) / 255, @as(f64, @floatFromInt(color.g)) / 255, @as(f64, @floatFromInt(color.b)) / 255, @as(f64, color.a),
+        @as(f64, @floatFromInt(color.r)) / 255, @as(f64, @floatFromInt(color.g)) / 255, @as(f64, @floatFromInt(color.b)) / 255, @as(f64, std.math.clamp(color.a, 0, 1)),
     });
 }
 
@@ -1526,6 +1528,13 @@ pub const testing = struct {
 
     pub fn path() []const u8 {
         return host.history.current();
+    }
+
+    /// How opaque AppKit draws `color`.
+    pub fn opacityOf(color: Rgba) f64 {
+        const pool = objc.poolPush();
+        defer objc.poolPop(pool);
+        return send(f64, nsColor(color), "alphaComponent", .{});
     }
 
     /// Writes a PNG of the window's content to `file`.

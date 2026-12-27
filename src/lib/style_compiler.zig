@@ -443,6 +443,11 @@ pub fn generateLayout(layout_ptr: *const Types.PackedLayout, writer: *Writer) vo
     }
 
     const size = layout_ptr.size;
+    // Along the parent, a size to grow from is one to shrink from too, so
+    // no other size keeps it from that.
+    const along_parent: Types.Sizing = if (parent_direction_row) size.width else size.height;
+    const grows_from = along_parent.grownFrom();
+    const holds_size = layout_ptr.flex != .default and grows_from == null;
     if (size.width.type != .none and size.width.type != .grow) {
         if (size.width.type == .clamp_px) {
             writer.write("max-width:") catch {};
@@ -507,12 +512,13 @@ pub fn generateLayout(layout_ptr: *const Types.PackedLayout, writer: *Writer) vo
             }
         }
 
-        if (layout_ptr.flex != .default and layout_ptr.column_count == 0) {
+        if (holds_size and layout_ptr.column_count == 0) {
             writer.write("flex-shrink: 0;\n") catch {};
         }
     } else if (size.width.type == .grow) {
         if (parent_direction_row) {
-            writer.write("flex: 1;\nmin-width: 0;\n") catch {};
+            writeGrow(grows_from, writer);
+            writer.write("min-width: 0;\n") catch {};
         } else {
             writer.write("align-self: stretch;\n") catch {};
         }
@@ -524,7 +530,7 @@ pub fn generateLayout(layout_ptr: *const Types.PackedLayout, writer: *Writer) vo
     // .minWidth and .maxWidth did when they took the width's place. A minimum
     // of 0 is there to let it shrink.
     if (size.width.type == .none and (size.min_width.isAbove0() or size.max_width.unit != .none)) {
-        if (layout_ptr.flex != .default and layout_ptr.column_count == 0) {
+        if (holds_size and layout_ptr.column_count == 0) {
             writer.write("flex-shrink: 0;\n") catch {};
         }
     }
@@ -579,22 +585,28 @@ pub fn generateLayout(layout_ptr: *const Types.PackedLayout, writer: *Writer) vo
             writePropValue("height", .{ .tag = .sizing, .data = .{ .sizing = size.height } }, writer);
         }
 
-        if (layout_ptr.flex != .default) {
+        if (holds_size) {
             writer.write("flex-shrink: 0;\n") catch {};
         }
     } else if (size.height.type == .grow) {
         if (parent_direction_row) {
             writer.write("align-self: stretch;\n") catch {};
         } else {
-            writer.write("flex: 1;\nmin-height: 0;\n") catch {};
+            writeGrow(grows_from, writer);
+            writer.write("min-height: 0;\n") catch {};
         }
     }
     writeBound("min-height", size.min_height, writer);
     writeBound("max-height", size.max_height, writer);
     if (size.height.type == .none and (size.min_height.isAbove0() or size.max_height.unit != .none)) {
-        if (layout_ptr.flex != .default) {
+        if (holds_size) {
             writer.write("flex-shrink: 0;\n") catch {};
         }
+    }
+    switch (layout_ptr.shrink) {
+        .default => {},
+        .no => writer.write("flex-shrink: 0;\n") catch {},
+        .yes => writer.write("flex-shrink: 1;\n") catch {},
     }
     const scroll = layout_ptr.scroll;
     switch (scroll.x) {
@@ -617,6 +629,17 @@ pub fn generateLayout(layout_ptr: *const Types.PackedLayout, writer: *Writer) vo
 }
 
 /// `property: value;` for a bound that is set, in its unit.
+fn writeGrow(from: ?Types.Sizing.Start, writer: *Writer) void {
+    const start = from orelse return writer.write("flex: 1;\n") catch {};
+    writer.write("flex: ") catch {};
+    writer.writeF32(start.share) catch {};
+    writer.write(" 1 ") catch {};
+    if (start.size) |size| {
+        writer.writeF32(size) catch {};
+        writer.write("px;\n") catch {};
+    } else writer.write("auto;\n") catch {};
+}
+
 fn writeBound(property: []const u8, bound: Types.Bound, writer: *Writer) void {
     const unit = switch (bound.unit) {
         .none => return,

@@ -192,6 +192,7 @@ pub const StyleMergeParams = struct {
     size: ?types.Size,
     transition: ?types.Transition,
     flex_wrap: ?types.FlexWrap,
+    shrink: ?bool,
     direction: ?types.Direction,
     list_style: ?types.ListStyle,
     font_family: ?[]const u8,
@@ -258,6 +259,7 @@ pub fn mergeStyles(p: StyleMergeParams) Style {
     if (s.size == null) s.size = p.size;
     if (s.transition == null) s.transition = p.transition;
     if (s.flex_wrap == null) s.flex_wrap = p.flex_wrap;
+    if (s.shrink == null) s.shrink = p.shrink;
     if (p.direction) |d| s.direction = d;
     if (s.list_style == null) s.list_style = p.list_style;
     if (s.font_family == null) s.font_family = p.font_family;
@@ -344,6 +346,7 @@ pub const ComponentBuilder = struct {
     _visual: ?types.Visual = null,
     _text_decoration: ?types.TextDecoration = null,
     _flex_wrap: ?types.FlexWrap = null,
+    _shrink: ?bool = null,
     _interactive: ?types.Interactive = null,
     _transition: ?types.Transition = null,
     _direction: ?types.Direction = null,
@@ -405,6 +408,7 @@ pub const ComponentBuilder = struct {
             .size = self._size,
             .transition = self._transition,
             .flex_wrap = self._flex_wrap,
+            .shrink = self._shrink,
             .direction = self._direction,
             .list_style = self._list_style,
             .font_family = self._font_family,
@@ -679,6 +683,12 @@ pub const ComponentBuilder = struct {
     /// Whether children wrap onto new lines when they do not fit.
     pub inline fn wrap(self: *const Self, value: types.FlexWrap) Self {
         return LayoutMethods.wrap(self, value);
+    }
+
+    /// Whether it gets smaller when its row or column has too little room.
+    /// Unset, it does unless it has a size of its own.
+    pub inline fn shrink(self: *const Self, value: bool) Self {
+        return LayoutMethods.shrink(self, value);
     }
 
     /// Overflow behaviour on each axis, e.g. `.scroll(.{ .y = .scroll })`.

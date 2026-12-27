@@ -532,6 +532,9 @@ const tests = {
     const text = await p.evaluate(`(() => { const s = getComputedStyle(document.getElementById("text-styles")); return [s.textTransform, s.letterSpacing, s.lineHeight, s.overflowWrap].join(" "); })()`);
     assertEqual(text, "uppercase 0.5px 30px anywhere", "text styles");
 
+    const flex = await p.evaluate(`["grow-from", "grow-share", "grow-content", "keeps", "gives"].map((id) => getComputedStyle(document.getElementById(id)).flex)`);
+    assertEqual(flex, ["1 1 240px", "2 1 0px", "1 1 auto", "0 0 auto", "0 1 auto"], "sizes to grow from");
+
     const classOf = (id) => p.evaluate(`document.getElementById("${id}").className`);
     assertEqual((await classOf("class-a")).includes("user-a"), true, "#class-a has user-a");
     assertEqual((await classOf("class-b")).includes("user-b"), true, "#class-b has user-b");

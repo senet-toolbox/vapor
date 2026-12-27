@@ -14,9 +14,14 @@ version and are listed with a migration note.
   an app. See "Running in a Mac window" in the README for what it covers.
 - In that window, `fetch`, `timeout`, `loopInterval`, `store` and `load`, the
   clipboard, icons, responsive styles, `onMount` and `onDestroy` work as in
-  the browser. `addMacApp` takes `fonts`, `icon_css` and `base_url`.
+  the browser. `addMacApp` takes `fonts`, `icon_css`, `base_url`, and in
+  `imports` the packages, files and modules the app uses.
 - `.textTransform`, `.letterSpacing`, `.lineHeight` and `.overflowWrap`, for
   what needed `.inlineStyle`, which has no effect in a Mac window.
+- Sizes for rows and columns that needed `.inlineStyle` too:
+  `.width(.growFrom(240))` (CSS `flex: 1 1 240px`), `.growShare(2, 220)`
+  (`flex: 2 1 220px`) and `.growFromContent` (`flex: 1 1 auto`), with
+  `min-width: 0` as `.grow` has; and `.shrink(false)` (`flex-shrink: 0`).
 
 ### Fixed
 

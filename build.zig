@@ -420,12 +420,31 @@ pub const MacAppOptions = struct {
     /// What `Vapor.fetch` of a path, such as "/api/users", is sent to. A site
     /// sends it to where it came from, and an app comes from nowhere.
     base_url: ?[]const u8 = null,
+    /// What the app imports besides vapor, theme and config.
+    imports: []const MacImport = &.{},
+};
+
+/// A module the app imports. A web build's modules are made for wasm, so the
+/// Mac app needs its own.
+pub const MacImport = struct {
+    /// What `@import` calls it.
+    name: []const u8,
+    from: union(enum) {
+        /// A dependency in the app's build.zig.zon that takes `target` and
+        /// `optimize`. Of its modules it is the one called `name`, or else
+        /// the one called as the dependency. It gets the app's vapor, and
+        /// its theme and config unless it has its own.
+        package: []const u8,
+        /// A file of the app's. It can import vapor, theme and config.
+        file: std.Build.LazyPath,
+        /// Any other module, used as it is, such as build options.
+        module: *std.Build.Module,
+    },
 };
 
 pub const MacApp = struct {
     exe: *std.Build.Step.Compile,
-    /// The app's root module. Its imports are vapor, theme and config; add
-    /// the app's other packages, built for `dependency`'s target, here.
+    /// The app's root module.
     app: *std.Build.Module,
     vapor: *std.Build.Module,
     dependency: *std.Build.Dependency,
@@ -477,6 +496,29 @@ pub fn addMacApp(b: *std.Build, options: MacAppOptions) ?MacApp {
             .{ .name = "vapor", .module = vapor },
             .{ .name = "theme", .module = theme },
             .{ .name = "config", .module = config },
+        },
+    });
+    for (options.imports) |import| app.addImport(import.name, switch (import.from) {
+        .module => |module| module,
+        .file => |file| b.createModule(.{
+            .root_source_file = file,
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{
+                .{ .name = "vapor", .module = vapor },
+                .{ .name = "theme", .module = theme },
+                .{ .name = "config", .module = config },
+            },
+        }),
+        .package => |package| module: {
+            const modules = b.dependency(package, .{ .target = target, .optimize = optimize }).builder.modules;
+            const module = modules.get(import.name) orelse modules.get(package) orelse
+                std.debug.panic("addMacApp: the package '{s}' has no module '{s}' or '{s}'", .{ package, import.name, package });
+            // A second vapor would have types and state of its own.
+            module.addImport("vapor", vapor);
+            if (!module.import_table.contains("theme")) module.addImport("theme", theme);
+            if (!module.import_table.contains("config")) module.addImport("config", config);
+            break :module module;
         },
     });
     const window = b.addOptions();

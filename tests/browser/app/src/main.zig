@@ -235,6 +235,13 @@ fn stylesPage() void {
         Box().id("class-b").class("user-b").width(.px(30)).end();
         Text("Text styles").id("text-styles").textTransform(.uppercase).letterSpacing(0.5).lineHeight(30)
             .overflowWrap(.anywhere).end();
+        Box().layout(.top_left).children({
+            Box().id("grow-from").width(.growFrom(240)).height(.px(20)).children({});
+            Box().id("grow-share").width(.growShare(2, 0)).children({});
+            Text("Content").id("grow-content").width(.growFromContent).end();
+            Box().id("keeps").shrink(false).children({});
+            Box().id("gives").layout(.center).width(.px(20)).shrink(true).children({});
+        });
         Box().id("responsive")
             .responsive(.mobile, .{ .child_gap = 4 })
             .responsive(.desktop, .{ .child_gap = 8 })

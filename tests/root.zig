@@ -1342,6 +1342,31 @@ test "style compiler keeps min and max apart for vp and elastic widths" {
     try std.testing.expect(std.mem.indexOf(u8, writer.getAll(), "max-width:80.00%;") != null);
 }
 
+test "an element grows from a size, and keeps or gives it up when told" {
+    var buf: [1024]u8 = undefined;
+    const Sizing = Vapor.Types.Sizing;
+    const Case = struct { layout: Vapor.Types.PackedLayout, has: []const u8, lacks: []const u8 = "flex-shrink" };
+    for ([_]Case{
+        .{ .layout = .{ .flex = .flex, .size = .{ .width = Sizing.growFrom(240), .height = .px(40) } }, .has = "flex: 1.00 1 240.00px;\nmin-width: 0;" },
+        .{ .layout = .{ .size = .{ .width = .growShare(2, 220) } }, .has = "flex: 2.00 1 220.00px;" },
+        .{ .layout = .{ .size = .{ .width = .growFrom(0) } }, .has = "flex: 1.00 1 0.00px;" },
+        .{ .layout = .{ .size = .{ .width = .growFromContent } }, .has = "flex: 1.00 1 auto;" },
+        .{ .layout = .{ .size = .{ .width = .grow } }, .has = "flex: 1;\nmin-width: 0;" },
+        .{ .layout = .{ .parent_direction = .column, .size = .{ .height = .growFrom(90) } }, .has = "flex: 1.00 1 90.00px;\nmin-height: 0;" },
+        .{ .layout = .{ .parent_direction = .column, .size = .{ .width = .growFrom(90) } }, .has = "align-self: stretch;", .lacks = "flex:" },
+        .{ .layout = .{ .shrink = .no }, .has = "flex-shrink: 0;", .lacks = "flex:" },
+        .{ .layout = .{ .flex = .flex, .shrink = .yes }, .has = "flex-shrink: 1;", .lacks = "flex-shrink: 0" },
+    }) |case| {
+        var writer: Vapor.Writer = undefined;
+        writer.init(&buf);
+        StyleCompiler.generateLayout(&case.layout, &writer);
+        const css = writer.getAll();
+        errdefer std.debug.print("{s}\n", .{css});
+        try std.testing.expect(std.mem.indexOf(u8, css, case.has) != null);
+        try std.testing.expect(std.mem.indexOf(u8, css, case.lacks) == null);
+    }
+}
+
 // `flex-shrink: 0` beside it undid what a minimum of 0 is for.
 test "a minimum width of 0 lets a flex box shrink" {
     var buf: [1024]u8 = undefined;

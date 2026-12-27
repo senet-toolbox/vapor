@@ -566,6 +566,13 @@ pub const WhiteSpace = enum(u8) {
     unset, // Resets to inherited value or initial
 };
 
+/// Whether an element gets smaller when its parent has too little room.
+pub const Shrink = enum(u8) {
+    default, // Not set: it does, unless it has a size
+    no,
+    yes,
+};
+
 /// The case text is shown in, whatever case it is written in.
 pub const TextTransform = enum(u8) {
     default, // Not set: as the element around it

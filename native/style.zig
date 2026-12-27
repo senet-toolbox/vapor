@@ -343,11 +343,18 @@ fn applyLayout(from: *const Types.PackedLayout, parent: Parent, viewport: Viewpo
     if (bound(from.size.max_height)) |max| style.max_height = max;
 
     // The style compiler writes `flex-shrink: 0` beside a size of a flex box.
+    // One that grows from a size along its parent shrinks from it too.
     const size = from.size;
+    const along_parent: Types.Sizing = if (from.parent_direction == .row) size.width else size.height;
     const sized = isSet(size.width) or isSet(size.height) or
         size.min_width.isAbove0() or size.max_width.unit != .none or
         size.min_height.isAbove0() or size.max_height.unit != .none;
-    if (from.flex != .default and sized) style.shrink = 0;
+    if (from.flex != .default and sized and along_parent.grownFrom() == null) style.shrink = 0;
+    switch (from.shrink) {
+        .default => {},
+        .no => style.shrink = 0,
+        .yes => style.shrink = 1,
+    }
 
     if (from.scroll.x != .default) {
         style.clip_x = true;
@@ -393,7 +400,11 @@ fn applySize(
         .grow => {
             const is_main = (axis == .row) == (parent_direction == .row);
             if (parent.is_flex and is_main) {
-                style.grow = true;
+                const start = sizing.grownFrom();
+                style.grow = if (start) |s| s.share else 1;
+                style.basis = if (start) |s| s.size else 0;
+                // CSS `flex` sets all three.
+                style.shrink = 1;
             } else if (axis == .row or parent.is_flex) {
                 // Across the parent, and in a block, it is as wide as its parent.
                 style.align_self = .stretch;

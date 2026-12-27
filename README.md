@@ -521,10 +521,23 @@ _ = @import("vapor").addMacApp(b, .{
 ```
 
 `zig build` still builds the site. `zig build macos` builds
-`zig-out/macos/my_app`, and `zig build run-macos` runs it. If the app uses
-other packages, add them to the `.app` module of what `addMacApp` returns,
-which is null when not on a Mac. `zig build macos-example` in this repository
-runs `native/example`.
+`zig-out/macos/my_app`, and `zig build run-macos` runs it. `zig build
+macos-example` in this repository runs `native/example`.
+
+If the app imports more than vapor, theme and config, list it. The modules of
+the web build are made for wasm, so the Mac app gets its own:
+
+```zig
+    .imports = &.{
+        // A package in build.zig.zon. It gets the app's vapor, theme and config.
+        .{ .name = "opaque-ui", .from = .{ .package = "opaque_ui" } },
+        .{ .name = "keystone", .from = .{ .package = "vapor" } },
+        // A file of the app's, which can import those three too.
+        .{ .name = "components", .from = .{ .file = b.path("src/components.zig") } },
+        // Any other module, used as it is.
+        .{ .name = "build_options", .from = .{ .module = build_options.createModule() } },
+    },
+```
 
 What a page gets from `template.html` and the server, a window needs to be told:
 
@@ -538,8 +551,8 @@ What a page gets from `template.html` and the server, a window needs to be told:
 ```
 
 Covered: boxes, rows and stacks, text and headings, icons, buttons, links and
-routes, text fields with `.bind`, forms, scrolling, hover, responsive and
-text styles, borders, and themes; `fetch` with cookies, timers and intervals,
+routes, text fields with `.bind`, forms, scrolling, hover, flex sizes,
+responsive and text styles, borders, and themes; `fetch` with cookies, timers and intervals,
 `Vapor.store` and `Vapor.load` (kept in the app's preferences), the clipboard,
 `onMount` and `onDestroy`.
 

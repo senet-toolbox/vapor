@@ -65,8 +65,10 @@ pub const Style = struct {
     max_width: Length = .auto,
     min_height: Length = .auto,
     max_height: Length = .auto,
-    /// `flex: 1`: takes its share of the free space, whatever its content.
-    grow: bool = false,
+    /// How many shares of the free space it takes, starting from `basis`
+    /// whatever its content, or from its content when null; 0 for none.
+    grow: f32 = 0,
+    basis: ?f32 = 0,
     shrink: f32 = 1,
     padding: Edges = .{},
     border: Edges = .{},
@@ -162,7 +164,7 @@ const Item = struct {
     min: f32 = 0,
     max: f32 = std.math.inf(f32),
     frozen: bool = false,
-    grow: bool = false,
+    grow: f32 = 0,
 
     fn clamp(self: Item, value: f32) f32 {
         return @max(@min(value, self.max), self.min);
@@ -369,20 +371,24 @@ fn startItem(arena: std.mem.Allocator, parent: *Node, child: *Node, inner: Known
     const inner_main = inner.get(main);
     var item: Item = .{ .node = child };
     item.max = maxOf(style, main, inner_main);
-    // `flex: 1` has no size of its own to start from, unless the parent takes
-    // its size from its children.
-    item.grow = style.grow and inner_main != null;
+    // `basis` is where it starts, unless the parent takes its size from its
+    // children.
+    item.grow = if (inner_main != null) style.grow else 0;
 
     const fixed = lengthOf(style, main).resolve(inner_main);
     var content: ?f32 = null;
-    if (!item.grow and fixed == null) content = try contentSize(arena, parent, child, inner, room);
-    item.base = if (item.grow) 0 else fixed orelse content.?;
+    // A column as tall as its children still has them start from a size
+    // given in pixels.
+    const starts = item.grow > 0 or (main == .column and style.grow > 0 and (style.basis orelse 0) > 0);
+    const basis = if (starts) style.basis else null;
+    if (basis == null and fixed == null) content = try contentSize(arena, parent, child, inner, room);
+    item.base = basis orelse fixed orelse content.?;
 
     const floor = style.inset().along(main);
     item.min = @max(floor, minOf(style, main, inner_main) orelse automatic: {
         // The automatic minimum size. Boxes have `min-width: 0` in vapor's
         // page template, so in a row only words hold their width.
-        if (style.grow) break :automatic 0;
+        if (style.grow > 0) break :automatic 0;
         if (main == .row) {
             if (child.measure == null and !style.holds_width) break :automatic 0;
             if (style.clip_x) break :automatic 0;
@@ -464,9 +470,8 @@ fn distribute(line: []Item, size: f32, main: Direction) void {
     const growing = hypothetical < size;
 
     for (line) |*item| {
-        const flexible = if (growing) item.grow and item.base <= item.main else item.node.style.shrink > 0 and item.base >= item.main;
-        // `flex: 1` starts from 0 and may be held up by its minimum.
-        item.frozen = !flexible and !(growing and item.grow);
+        const flexible = if (growing) item.grow > 0 and item.base <= item.main else item.node.style.shrink > 0 and item.base >= item.main;
+        item.frozen = !flexible;
     }
 
     while (true) {
@@ -478,7 +483,7 @@ fn distribute(line: []Item, size: f32, main: Direction) void {
                 free -= item.main;
             } else {
                 free -= item.base;
-                weight += if (growing) 1 else item.node.style.shrink * item.base;
+                weight += if (growing) item.grow else item.node.style.shrink * item.base;
             }
         }
         if (weight <= 0) return;
@@ -486,7 +491,7 @@ fn distribute(line: []Item, size: f32, main: Direction) void {
         var violation: f32 = 0;
         for (line) |*item| {
             if (item.frozen) continue;
-            const share = if (growing) 1 / weight else item.node.style.shrink * item.base / weight;
+            const share = if (growing) item.grow / weight else item.node.style.shrink * item.base / weight;
             const wanted = item.base + free * share;
             item.main = item.clamp(wanted);
             violation += item.main - wanted;
@@ -494,7 +499,7 @@ fn distribute(line: []Item, size: f32, main: Direction) void {
         var left = false;
         for (line) |*item| {
             if (item.frozen) continue;
-            const share = if (growing) 1 / weight else item.node.style.shrink * item.base / weight;
+            const share = if (growing) item.grow / weight else item.node.style.shrink * item.base / weight;
             const difference = item.main - (item.base + free * share);
             if (@abs(violation) < 0.001 or (violation > 0 and difference > 0) or (violation < 0 and difference < 0)) {
                 item.frozen = true;
@@ -610,18 +615,74 @@ test "a column stretches its children and keeps their gap" {
 test "grow shares what fixed siblings leave" {
     var root: Node = .{ .style = .{ .direction = .row, .gap = 10 } };
     var a: Node = .{ .style = .{ .width = .{ .px = 80 }, .shrink = 0 } };
-    var b: Node = .{ .style = .{ .grow = true } };
-    var c: Node = .{ .style = .{ .grow = true, .max_width = .{ .px = 50 } } };
+    var b: Node = .{ .style = .{ .grow = 1 } };
+    var c: Node = .{ .style = .{ .grow = 1, .max_width = .{ .px = 50 } } };
     try run(&root, &.{ &a, &b, &c }, 300, 100);
     try expectFrame(a, 0, 0, 80, 100);
     try expectFrame(b, 90, 0, 150, 100);
     try expectFrame(c, 250, 0, 50, 100);
 }
 
+test "growing from a size: shares, wrapping, shrinking and a maximum" {
+    {
+        // 600 - 100 - 200 leaves 300, in three shares.
+        var root: Node = .{ .style = .{ .direction = .row } };
+        var a: Node = .{ .style = .{ .grow = 1, .basis = 100 } };
+        var b: Node = .{ .style = .{ .grow = 2, .basis = 200 } };
+        try run(&root, &.{ &a, &b }, 600, 100);
+        try expectFrame(a, 0, 0, 200, 100);
+        try expectFrame(b, 200, 0, 400, 100);
+    }
+    {
+        // Two fit on a line at 240, and the third has the next one.
+        var root: Node = .{ .style = .{ .direction = .row, .wrap = true, .gap = 20 } };
+        var boxes: [3]Node = @splat(.{ .style = .{ .grow = 1, .basis = 240, .height = .{ .px = 10 } } });
+        try run(&root, &.{ &boxes[0], &boxes[1], &boxes[2] }, 600, 100);
+        try testing.expectEqual(290, boxes[0].frame.w);
+        try testing.expectEqual(310, boxes[1].frame.x);
+        try expectFrame(boxes[2], 0, 30, 600, 10);
+    }
+    {
+        // Too wide even alone, it shrinks to the line.
+        var root: Node = .{ .style = .{ .direction = .row, .wrap = true } };
+        var a: Node = .{ .style = .{ .grow = 1, .basis = 240 } };
+        try run(&root, &.{&a}, 100, 100);
+        try expectFrame(a, 0, 0, 100, 100);
+    }
+    {
+        // A column without a height is as tall as they start.
+        var root: Node = .{ .style = .{ .direction = .row, .align_items = .start } };
+        var column: Node = .{ .style = .{ .direction = .column } };
+        var a: Node = .{ .style = .{ .grow = 1, .basis = 240, .height = .{ .px = 10 } } };
+        column.append(&a);
+        try run(&root, &.{&column}, 600, 500);
+        try testing.expectEqual(240, column.frame.h);
+        try testing.expectEqual(240, a.frame.h);
+    }
+    {
+        // From the content, 80 wide, beside 40 fixed.
+        var count: f32 = 2;
+        var root: Node = .{ .style = .{ .direction = .row } };
+        var a: Node = .{ .style = .{ .grow = 1, .basis = null }, .measure = words(&count) };
+        var b: Node = .{ .style = .{ .width = .{ .px = 40 }, .shrink = 0 } };
+        try run(&root, &.{ &a, &b }, 200, 100);
+        try expectFrame(a, 0, 0, 160, 100);
+        try expectFrame(b, 160, 0, 40, 100);
+    }
+    {
+        var root: Node = .{ .style = .{ .direction = .row } };
+        var a: Node = .{ .style = .{ .grow = 1, .basis = 200, .max_width = .{ .px = 150 } } };
+        var b: Node = .{ .style = .{ .grow = 1, .basis = 200 } };
+        try run(&root, &.{ &a, &b }, 600, 100);
+        try expectFrame(a, 0, 0, 150, 100);
+        try expectFrame(b, 150, 0, 450, 100);
+    }
+}
+
 test "grow is held up by its minimum" {
     var root: Node = .{ .style = .{ .direction = .row } };
-    var a: Node = .{ .style = .{ .grow = true, .min_width = .{ .px = 200 } } };
-    var b: Node = .{ .style = .{ .grow = true } };
+    var a: Node = .{ .style = .{ .grow = 1, .min_width = .{ .px = 200 } } };
+    var b: Node = .{ .style = .{ .grow = 1 } };
     try run(&root, &.{ &a, &b }, 300, 10);
     try expectFrame(a, 0, 0, 200, 10);
     try expectFrame(b, 200, 0, 100, 10);

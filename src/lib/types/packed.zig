@@ -35,6 +35,7 @@ pub const PackedLayout = packed struct {
     spacing: u8 = 0,
     scroll: types.Scroll = .{},
     flex_wrap: types.FlexWrap = .none,
+    shrink: types.Shrink = .default,
     text_align: types.Layout = .{},
     aspect_ratio: types.AspectRatio = .none,
     placement: types.AnchorPlacement = .none,

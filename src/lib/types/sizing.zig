@@ -131,6 +131,39 @@ pub const Sizing = packed struct {
     pub const fit = Sizing{ .type = .fit, .size = .{ .min = 0, .max = 0 } };
     pub const full = percent(100);
 
+    /// `size` pixels, and a share of the room left over; less when there is
+    /// not enough. In a row with `.wrap(.wrap)`, an element that does not fit
+    /// at this size goes to the next line. CSS `flex: 1 1 <size>px`.
+    ///
+    /// It is for the direction the parent lays out in: a width in a row, a
+    /// height in a column. In the other one it fills the parent, as `.grow`
+    /// does.
+    pub fn growFrom(size: f32) Sizing {
+        return growShare(1, size);
+    }
+
+    /// `growFrom`, with `share` parts of the room left over: beside an element
+    /// with one, `growShare(2, 220)` gets twice as much of it.
+    pub fn growShare(share: f32, size: f32) Sizing {
+        return .{ .type = .grow, .size = .{ .min = size, .max = size, .preferred = share } };
+    }
+
+    /// The size of its content, and a share of the room left over; less when
+    /// there is not enough. CSS `flex: 1 1 auto`.
+    pub const growFromContent = growFrom(from_content);
+    /// No size is negative.
+    const from_content = -1;
+
+    /// Internal: what `growFrom` and `growShare` were given. The size is null
+    /// for the content's.
+    pub const Start = struct { size: ?f32, share: f32 };
+
+    /// Internal: null for every other sizing, `.grow` included.
+    pub fn grownFrom(self: Sizing) ?Start {
+        if (self.type != .grow or self.size.preferred == 0) return null;
+        return .{ .size = if (self.size.min < 0) null else self.size.min, .share = self.size.preferred };
+    }
+
     /// A fixed length in pixels.
     pub fn px(size: f32) Sizing {
         return .{ .type = .fixed, .size = .{

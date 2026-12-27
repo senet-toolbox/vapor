@@ -179,6 +179,7 @@ pub const ResponsiveStyle = struct {
     spacing: ?u8 = null,
     font_family: ?[]const u8 = null,
     flex_wrap: ?types.FlexWrap = null,
+    shrink: ?bool = null,
     flex_type: ?types.FlexType = null,
     scroll: ?types.Scroll = null,
 };
@@ -247,6 +248,9 @@ pub const Style = struct {
 
     /// Flex wrap behavior (nowrap, wrap, wrap-reverse)
     flex_wrap: ?types.FlexWrap = null,
+
+    /// Whether it gets smaller when its row or column has too little room.
+    shrink: ?bool = null,
 
     /// Single keyframe for simple animations
     key_frame: ?types.KeyFrame = null,
@@ -335,6 +339,7 @@ pub const Style = struct {
         if (override.layout != null) result.layout = override.layout;
         if (override.font_family != null) result.font_family = override.font_family;
         if (override.flex_wrap != null) result.flex_wrap = override.flex_wrap;
+        if (override.shrink != null) result.shrink = override.shrink;
         if (override.key_frame != null) result.key_frame = override.key_frame;
         if (override.key_frames != null) result.key_frames = override.key_frames;
         // if (override.animation != null) result.animation = override.animation;
@@ -366,6 +371,7 @@ pub const Style = struct {
         if (target.layout != null) self.layout = target.layout;
         if (target.font_family != null) self.font_family = target.font_family;
         if (target.flex_wrap != null) self.flex_wrap = target.flex_wrap;
+        if (target.shrink != null) self.shrink = target.shrink;
         if (target.key_frame != null) self.key_frame = target.key_frame;
         if (target.key_frames != null) self.key_frames = target.key_frames;
         // if (target.animation != null) self.animation = target.animation;

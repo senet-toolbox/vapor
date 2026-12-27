@@ -79,6 +79,12 @@ pub fn wrap(self: *const Self, value: types.FlexWrap) Self {
     return n;
 }
 
+pub fn shrink(self: *const Self, value: bool) Self {
+    var n = self.*;
+    n._shrink = value;
+    return n;
+}
+
 pub fn spacing(self: *const Self, value: u8) Self {
     var n = self.*;
     n._child_gap = value;

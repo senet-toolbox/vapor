@@ -72,13 +72,14 @@ pub fn build(b: *std.Build) void {
     const optimize = b.standardOptimizeOption(.{});
 
     // The same app as a Mac program; CI builds it to test `addMacApp`.
-    if (@import("vapor").addMacApp(b, .{
+    _ = @import("vapor").addMacApp(b, .{
         .name = "browser_test_app",
         .root_source_file = b.path("src/main.zig"),
         .config = b.path("src/config.zig"),
         .theme = b.path("src/Theme.zig"),
         .optimize = optimize,
-    })) |mac| mac.app.addImport("keystone", mac.dependency.module("keystone"));
+        .imports = &.{.{ .name = "keystone", .from = .{ .package = "vapor" } }},
+    });
 
     const wasm_target = b.standardTargetOptions(.{
         .default_target = .{ .cpu_arch = .wasm32, .os_tag = .wasi },

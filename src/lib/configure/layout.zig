@@ -51,6 +51,7 @@ pub fn configureLayouts(ui_node: *UINode, style: *const Vapor.Style) u32 {
     if (style.spacing) |spacing| Configuration.packed_layout.spacing = spacing;
     if (style.direction) |direction| Configuration.packed_layout.direction = direction;
     if (style.flex_wrap) |flex_wrap| Configuration.packed_layout.flex_wrap = flex_wrap;
+    if (style.shrink) |shrinks| Configuration.packed_layout.shrink = if (shrinks) .yes else .no;
     if (style.scroll) |scroll| Configuration.packed_layout.scroll = scroll;
     if (style.aspect_ratio) |aspect_ratio| Configuration.packed_layout.aspect_ratio = aspect_ratio;
 
@@ -151,6 +152,7 @@ fn packResponsive(
     if (s.spacing) |spacing| layout.spacing = spacing;
     if (s.direction) |direction| layout.direction = direction;
     if (s.flex_wrap) |flex_wrap| layout.flex_wrap = flex_wrap;
+    if (s.shrink) |shrinks| layout.shrink = if (shrinks) .yes else .no;
     if (s.scroll) |scroll| layout.scroll = scroll;
     if (s.aspect_ratio) |aspect_ratio| layout.aspect_ratio = aspect_ratio;
     r.flags_layout[i] = true;

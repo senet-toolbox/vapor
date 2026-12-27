@@ -174,6 +174,55 @@ test "styles for a screen size follow the window" {
     }
 }
 
+fn flexPage() void {
+    Vapor.Row().id("cards").width(.percent(100)).wrap(.wrap).spacing(20)
+        .responsive(.mobile, .{ .direction = .column, .flex_wrap = .nowrap }).children({
+        for (0..3) |i| Vapor.Box().id(Vapor.fmtln("card-{d}", .{i})).width(.growFrom(240)).height(.px(10)).children({});
+    });
+    Vapor.Row().id("bar").width(.percent(100)).children({
+        Text("SELECT").id("statement").width(.growFromContent).end();
+        Vapor.Box().id("double").width(.growShare(2, 100)).children({});
+        Vapor.Box().id("keeps").width(.px(300)).children({});
+        Vapor.Box().id("gives").width(.px(300)).shrink(true).children({});
+    });
+}
+
+test "sizes to grow from, and shrinking" {
+    try macos.start(.{ .width = 800, .init = struct {
+        fn f() void {
+            Vapor.init(.{});
+            Vapor.Page(.{ .route = "/" }, flexPage, null);
+        }
+    }.f });
+    defer macos.stop();
+    // Three of 240 fit in 800 with their gaps; each gets a third of the rest.
+    for (0..3) |i| {
+        const card = try ui.frame(Vapor.fmtln("card-{d}", .{i}));
+        try std.testing.expectApproxEqAbs(@as(f32, 760.0 / 3.0), card.w, 0.51);
+        try expectEqual(0, card.y);
+    }
+    // What is left goes to the two that grow, twice as much to one.
+    try ui.resize(1000, 500);
+    const statement = try ui.frame("statement");
+    const double = try ui.frame("double");
+    try expect(statement.w > 100);
+    try std.testing.expectApproxEqAbs(400, statement.w + double.w, 0.51);
+    try expect(double.w > statement.w);
+    // Too narrow: only the one that keeps its size has it.
+    try ui.resize(500, 500);
+    try expectEqual(300, (try ui.frame("keeps")).w);
+    try expect((try ui.frame("gives")).w < 200);
+    // CSS `flex` follows the direction: down a column, 240 is the height.
+    try expectEqual(240, (try ui.frame("card-1")).h);
+    try expectEqual(260, (try ui.frame("card-1")).y);
+}
+
+test "opacity past the ends is held to them, as in CSS" {
+    try expectEqual(1, ui.opacityOf(.{ .a = 255 }));
+    try expectEqual(0, ui.opacityOf(.{ .a = -1 }));
+    try expectEqual(0.5, ui.opacityOf(.{ .a = 0.5 }));
+}
+
 const long_word = "a_word_without_any_place_to_break_that_is_wider_than_its_box";
 
 fn textPage() void {
