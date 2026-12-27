@@ -14,6 +14,7 @@
         "build.zig.zon",
         "src",
         "keystone",
+        "native",
         "js/dist",
         // Run from apps by addRelease in build.zig.
         "tools/release.zig",

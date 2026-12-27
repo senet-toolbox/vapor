@@ -504,6 +504,42 @@ page as HTML for snapshots. The test module needs `link_libc = true`. Layout,
 CSS, `fetch`, timers and the hooks the runtime runs on the DOM (`onMount`,
 `onDestroy`, `onLayout`) need a browser and are not simulated.
 
+## Running in a Mac window
+
+Experimental. The module `vapor-macos` shows your pages with AppKit views
+instead of the DOM; there is no browser or JavaScript in it. The app itself
+stays the same, only `main` differs:
+
+```zig
+const macos = @import("vapor-macos");
+const app = @import("app.zig");
+
+pub fn main() !void {
+    try macos.run(.{ .title = "My app", .width = 960, .height = 640, .init = app.init });
+}
+```
+
+```zig
+// build.zig, for a macOS target
+exe.root_module.addImport("vapor-macos", vapor_dep.module("vapor-macos"));
+```
+
+`zig build macos-example` runs `native/example`.
+
+Covered: boxes, rows and stacks, text and headings, buttons, links and routes,
+text fields with `.bind`, forms, scrolling, hover styles, borders, and themes.
+
+Not covered yet:
+
+- Elements: images, icons, SVG, `Html`, tables, `TextArea`, video, canvas.
+- Styles: anything written as CSS (`.inlineStyle`, rules for a `.class`),
+  responsive styles, shadows, gradients, transforms, transitions, animations.
+- Browser features: `fetch`, timers, storage, clipboard, `Vapor.focus`,
+  `onDestroy`, global listeners, `Event.formData`, and your own JS `extern fn`s.
+
+Unsupported elements, inline styles and responsive styles are logged once
+when a page uses them; the rest has no effect without a message.
+
 ## Static generation
 
 `zig build -Dgenerate=true` prerenders every static route to

@@ -38,6 +38,7 @@ const modules = .{
     @import("lib/class_cache.zig"),
     @import("lib/node_table.zig"),
     @import("lib/navigation.zig"),
+    @import("lib/native.zig"),
     @import("lib/components.zig"),
     @import("lib/configuration.zig"),
     @import("lib/DateTime.zig"),

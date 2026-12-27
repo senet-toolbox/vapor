@@ -726,6 +726,9 @@ var global_buffer: [4096]u8 = undefined;
 var has_default: bool = false;
 /// Writes the theme's colours as CSS variables, for every theme in `catalog`.
 pub fn setGlobalStyleVariables(catalog: Catalog) void {
+    if (!Vapor.isWasi) Vapor.Native.setThemes(catalog.themes);
+    // Each call writes the variables from the start, its default included.
+    has_default = false;
     const theme_fields = @typeInfo(Theme.Colors).@"struct".fields;
     var writer: Writer = undefined;
     writer.init(&global_buffer);

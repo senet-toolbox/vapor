@@ -107,6 +107,8 @@ pub const Edges = @import("Edges.zig").Edges;
 pub const Transition = @import("transition.zig");
 
 pub const Navigation = @import("navigation.zig");
+/// Running without a browser: see native/.
+pub const Native = @import("native.zig");
 const StorageModule = @import("storage.zig");
 pub const clearPersistentStorage = StorageModule.clearPersistentStorage;
 pub const store = StorageModule.store;
@@ -441,7 +443,7 @@ pub fn cycle() void {
         Vapor.global_rerender = true;
         // render_phase = .generating;
         Wasm.requestRerenderWasm();
-    }
+    } else if (Native.host) |host| host.requestRender();
 }
 
 /// Force rerender forces the entire dom tree to check props and rerender the entire ui
@@ -452,7 +454,7 @@ pub fn forceEverything() void {
         Vapor.rerender_everything = true;
         Vapor.global_rerender = true;
         Wasm.requestRerenderWasm();
-    }
+    } else if (Native.host) |host| host.requestRender();
 }
 
 /// This function adds the route to the tether radix tree.
@@ -925,7 +927,7 @@ pub const HooksCtxFuncs = enum(u8) { mounted, destroy };
 pub fn toggleTheme() void {
     if (isWasi) {
         Wasm.toggleThemeWasm();
-    }
+    } else Native.toggleTheme();
 }
 
 /// This function creates an focuses on the element.

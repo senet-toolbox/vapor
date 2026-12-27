@@ -39,6 +39,20 @@ pub fn build(b: *std.Build) void {
         .imports = &.{.{ .name = "vapor", .module = vapor_module }},
     });
 
+    // Runs an app in a Mac window instead of a browser (native/macos.zig):
+    //
+    //   exe.root_module.addImport("vapor-macos", vapor_dep.module("vapor-macos"));
+    if (target.result.os.tag == .macos) {
+        const macos_module = b.addModule("vapor-macos", .{
+            .root_source_file = b.path("native/macos.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+            .imports = &.{.{ .name = "vapor", .module = vapor_module }},
+        });
+        macos_module.linkFramework("AppKit", .{});
+    }
+
     // The JS runtime the wasm talks to. It ships prebuilt in js/dist so apps
     // need no Node toolchain, and it travels with the Zig source so the two
     // can never come from different versions. Apps install it with:
@@ -157,6 +171,16 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&run_keystone_tests.step);
     test_step.dependOn(&run_string_table_tests.step);
     test_step.dependOn(&run_pool_tests.step);
+
+    // The native layout engine depends on nothing, so it is tested everywhere;
+    // the AppKit host opens a window, so only on a Mac. With an explicit
+    // -Dtarget Zig does not look for the SDK, so AppKit would not be found.
+    const layout_tests = b.addTest(.{
+        .name = "native-layout-tests",
+        .root_module = b.createModule(.{ .root_source_file = b.path("native/layout.zig"), .target = target, .optimize = optimize }),
+    });
+    test_step.dependOn(&b.addRunArtifact(layout_tests).step);
+    if (target.result.os.tag == .macos and target.query.isNativeOs()) addMacos(b, target, optimize, build_options_module, test_step);
 
     // Every extern fn must exist in the shipped runtime, or the browser refuses
     // to load any app that reaches it. See tools/check_abi.zig.
@@ -370,6 +394,69 @@ fn addCheckStep(
     }
 
     return check_step;
+}
+
+/// `zig build macos-example` runs native/example in a window; its tests join
+/// `test_step`.
+fn addMacos(
+    b: *std.Build,
+    target: std.Build.ResolvedTarget,
+    optimize: std.builtin.OptimizeMode,
+    build_options_module: *std.Build.Module,
+    test_step: *std.Build.Step,
+) void {
+    const config = b.createModule(.{ .root_source_file = b.path("native/example/config.zig"), .target = target });
+    const theme = b.createModule(.{ .root_source_file = b.path("native/example/theme.zig"), .target = target });
+    const vapor = b.createModule(.{
+        .root_source_file = b.path("src/root.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{
+            .{ .name = "build_options", .module = build_options_module },
+            .{ .name = "config", .module = config },
+            .{ .name = "theme", .module = theme },
+        },
+    });
+    theme.addImport("vapor", vapor);
+    const macos = b.createModule(.{
+        .root_source_file = b.path("native/macos.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "vapor", .module = vapor }},
+    });
+    macos.linkFramework("AppKit", .{});
+    const imports: []const std.Build.Module.Import = &.{
+        .{ .name = "vapor", .module = vapor },
+        .{ .name = "vapor-macos", .module = macos },
+        .{ .name = "theme", .module = theme },
+    };
+
+    const example = b.addExecutable(.{
+        .name = "vapor-macos-example",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("native/example/main.zig"),
+            .target = target,
+            .optimize = optimize,
+            .imports = imports,
+        }),
+    });
+    const example_step = b.step("macos-example", "Run native/example in a Mac window");
+    example_step.dependOn(&b.addRunArtifact(example).step);
+
+    const tests = b.addTest(.{
+        .name = "macos-tests",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("native/example/test.zig"),
+            .target = target,
+            .optimize = optimize,
+            .imports = imports,
+        }),
+    });
+    test_step.dependOn(&b.addRunArtifact(tests).step);
+    const tests_step = b.step("macos-test", "Test the AppKit host");
+    tests_step.dependOn(&b.addRunArtifact(tests).step);
 }
 
 /// Fails the check if a file under `src/` is missing from `src/check.zig`,

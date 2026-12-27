@@ -24,7 +24,7 @@ jobs:
           version: 0.16.0
 
       - name: Formatting
-        run: zig fmt --check build.zig src tests
+        run: zig fmt --check build.zig src tests native
 
       # The real gate. Zig analyses declarations lazily, so `zig build` alone
       # type-checks only what it happens to reach; this forces every public

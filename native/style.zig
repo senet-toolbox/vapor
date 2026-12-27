@@ -1,0 +1,382 @@
+//! Reads a rendered node's packed style as what a native host needs: a
+//! `layout.Style`, and how to paint the box and its text. The counterpart of
+//! src/lib/style_compiler.zig, which writes the same data as CSS; where CSS
+//! has a rule for something unset, this follows it, together with the resets
+//! vapor's page template makes (border-box, no margins, line-height 1.5).
+
+const std = @import("std");
+const Vapor = @import("vapor");
+const layout = @import("layout.zig");
+
+const Types = Vapor.Types;
+const lib = Vapor.lib;
+pub const Rgba = Types.Rgba;
+pub const UINode = lib.Native.UINode;
+
+/// How a node is shown.
+pub const Kind = enum { box, text, field };
+
+/// What the text inside an element looks like. Children inherit it.
+pub const Text = struct {
+    size: f32 = 16,
+    weight: u16 = 400,
+    italic: bool = false,
+    /// A CSS family list; null is the system font.
+    family: ?[]const u8 = null,
+    color: Rgba = .{ .a = 1 },
+    alignment: Alignment = .left,
+    /// Stays on one line.
+    nowrap: bool = false,
+    /// Ends in "…" when it does not fit.
+    ellipsis: bool = false,
+    underline: bool = false,
+    strike: bool = false,
+
+    pub const Alignment = enum { left, center, right };
+    /// Of the font size, as the page template sets it.
+    pub const line_height = 1.5;
+};
+
+/// What is painted behind an element's children.
+pub const Box = struct {
+    background: ?Rgba = null,
+    border: layout.Edges = .{},
+    border_color: Rgba = .{},
+    /// Top left, top right, bottom right, bottom left.
+    radius: [4]f32 = @splat(0),
+    opacity: f32 = 1,
+    clip: bool = false,
+    pointer: bool = false,
+};
+
+pub const Resolved = struct {
+    kind: Kind,
+    layout: layout.Style,
+    box: Box,
+    text: Text,
+    scroll_x: bool = false,
+    scroll_y: bool = false,
+    z_index: i16 = 0,
+    /// Placed in the window rather than in its parent, above the page.
+    overlay: bool = false,
+    has_hover: bool = false,
+    /// Whether its children are laid out by flexbox; if not it is a block.
+    is_flex: bool = false,
+};
+
+/// What a node takes from the element around it.
+pub const Parent = struct {
+    text: Text,
+    is_flex: bool = false,
+};
+
+pub const Viewport = struct { w: f32, h: f32 };
+
+/// Whether the element is shown as declared. The others are laid out as plain
+/// boxes.
+pub fn isSupported(element: Types.ElementType) bool {
+    return switch (element) {
+        .FlexBox, .Block, .Box, .Rectangle, .Intersection, .Layout, .Page, ._If => true,
+        .Hooks, .HooksCtx, .Bind, .Form, .FieldSet, .List, .ListItem => true,
+        .Button, .CtxButton, .ButtonCycle, .SubmitButton, .Link, .RedirectLink => true,
+        .Text, .TextFmt, .Heading, .Header, .Label, .Code, .Span => true,
+        .TextField, .Spacer, .Noop => true,
+        else => false,
+    };
+}
+
+pub fn isButton(element: Types.ElementType) bool {
+    return switch (element) {
+        .Button, .CtxButton, .ButtonCycle, .SubmitButton => true,
+        else => false,
+    };
+}
+
+pub fn isLink(element: Types.ElementType) bool {
+    return element == .Link or element == .RedirectLink;
+}
+
+/// `node`'s style inside `parent`; `hovered` applies its hover style on top.
+pub fn resolve(node: *const UINode, parent: Parent, viewport: Viewport, hovered: bool) Resolved {
+    var out: Resolved = .{
+        .kind = switch (node.type) {
+            .Text, .TextFmt, .Heading, .Header, .Label, .Code, .Span => .text,
+            .TextField, .TextArea => .field,
+            else => .box,
+        },
+        .layout = .{},
+        .box = .{},
+        .text = parent.text,
+    };
+    elementDefaults(node, parent, &out);
+
+    const groups = node.packed_field_ptrs orelse return out;
+    if (groups.margins_paddings_ptr) |spacing| {
+        out.layout.padding = edges(spacing.padding);
+        out.layout.margin = edges(spacing.margin);
+    }
+    if (groups.visual_ptr) |visual| applyVisual(visual, &out);
+    if (groups.interactive_ptr) |interactive| {
+        out.has_hover = interactive.has_hover;
+        if (hovered and interactive.has_hover) applyVisual(&interactive.hover, &out);
+    }
+    out.layout.border = out.box.border;
+    if (groups.layout_ptr) |packed_layout| applyLayout(packed_layout, parent, viewport, &out);
+    if (groups.position_ptr) |position| applyPosition(position, &out);
+    if (node.layer != .none) out.overlay = true;
+    return out;
+}
+
+/// What a browser's own stylesheet does.
+fn elementDefaults(node: *const UINode, parent: Parent, out: *Resolved) void {
+    if (isButton(node.type)) {
+        out.layout.align_items = .center;
+        out.layout.justify = .center;
+        out.text.alignment = .center;
+        out.box.pointer = false;
+    }
+    if (isLink(node.type)) out.box.pointer = true;
+    // Inline elements are as wide as their content; a flex parent makes
+    // blocks of them, and then aligns them like the rest.
+    if (!parent.is_flex and (isButton(node.type) or isLink(node.type) or node.type == .TextField)) {
+        out.layout.align_self = .start;
+    }
+    // The page template gives `min-width: 0` to divs only.
+    out.layout.holds_width = switch (node.type) {
+        .FlexBox, .Block, .Box, .Rectangle, .Layout, .Page, ._If, .Hooks, .HooksCtx, .Bind => false,
+        else => true,
+    };
+    switch (node.type) {
+        .Heading, .Header => {
+            const scales = [_]f32{ 2, 1.5, 1.17, 1, 0.83, 0.67 };
+            const level = std.math.clamp(node.level orelse 1, 1, scales.len);
+            out.text.size = parent.text.size * scales[level - 1];
+            out.text.weight = 700;
+        },
+        .Code => out.text.family = "monospace",
+        .Noop => out.layout.hidden = true,
+        else => {},
+    }
+    // `Collapse` folds its content with CSS grid, which has no style data.
+    if (node.inlineStyle) |css| {
+        if (isClosedCollapse(css)) out.layout.hidden = true;
+    }
+}
+
+fn isClosedCollapse(css: []const u8) bool {
+    return std.mem.indexOf(u8, css, "grid-template-rows: 0fr") != null;
+}
+
+/// Whether `css`, an inline style, is lost natively.
+pub fn isLostInlineStyle(css: []const u8) bool {
+    if (std.mem.indexOf(u8, css, "grid-template-rows: ") != null) return false;
+    return !std.mem.eql(u8, css, "min-height: 0; overflow: hidden;");
+}
+
+fn edges(sides: anytype) layout.Edges {
+    return .{
+        .top = @floatFromInt(sides.top),
+        .right = @floatFromInt(sides.right),
+        .bottom = @floatFromInt(sides.bottom),
+        .left = @floatFromInt(sides.left),
+    };
+}
+
+fn applyVisual(visual: *const Types.PackedVisual, out: *Resolved) void {
+    if (lib.Native.resolveColor(visual.background)) |color| out.box.background = color;
+    if (lib.Native.resolveColor(visual.text_color)) |color| out.text.color = color;
+    if (visual.font_size > 0) out.text.size = @floatFromInt(visual.font_size);
+    if (visual.font_weight > 0) out.text.weight = visual.font_weight;
+    if (visual.font_style != .default) out.text.italic = visual.font_style == .italic;
+    if (lib.string_table.get(visual.font_family_handle)) |family| {
+        if (family.len > 0) out.text.family = family;
+    }
+    switch (visual.text_decoration.type) {
+        .underline => out.text.underline = true,
+        .line_through => out.text.strike = true,
+        else => {},
+    }
+    if (visual.has_white_space) out.text.nowrap = visual.white_space == .nowrap or visual.white_space == .pre;
+    if (visual.ellipsis != .none) {
+        out.text.ellipsis = true;
+        out.text.nowrap = true;
+    }
+
+    if (visual.has_border_thickness) {
+        out.box.border = edges(visual.border_thickness);
+        if (!visual.has_border_color) out.box.border_color = out.text.color;
+    }
+    if (visual.has_border_color) {
+        if (lib.Native.resolveColor(visual.border_color)) |color| out.box.border_color = color;
+    }
+    if (visual.has_border_radius) {
+        const radius = visual.border_radius;
+        out.box.radius = .{
+            @floatFromInt(radius.top_left),
+            @floatFromInt(radius.top_right),
+            @floatFromInt(radius.bottom_right),
+            @floatFromInt(radius.bottom_left),
+        };
+    }
+    if (visual.has_opacity) out.box.opacity = visual.opacity;
+    if (visual.cursor != .default) out.box.pointer = visual.cursor == .pointer;
+}
+
+fn applyLayout(from: *const Types.PackedLayout, parent: Parent, viewport: Viewport, out: *Resolved) void {
+    const style = &out.layout;
+    if (from.flex == .hidden) style.hidden = true;
+    out.is_flex = from.flex != .default and from.flex != .hidden;
+    const alignment = from.layout;
+    if (out.is_flex) {
+        style.direction = if (from.direction == .row) .row else .column;
+        style.justify = .start;
+        style.align_items = .stretch;
+        style.gap = @floatFromInt(from.spacing);
+        style.wrap = from.flex_wrap == .wrap or from.flex_wrap == .wrap_reverse;
+    }
+    if (alignment.x != .none and alignment.y != .none) {
+        const row = from.direction == .row;
+        style.justify = justifyOf(if (row) alignment.x else alignment.y);
+        style.align_items = alignOf(if (row) alignment.y else alignment.x);
+    }
+    switch (from.text_align.x) {
+        .center => out.text.alignment = .center,
+        .start => out.text.alignment = .left,
+        .end => out.text.alignment = .right,
+        else => {},
+    }
+
+    applySize(from.size.width, .row, from.parent_direction, parent, viewport.w, style);
+    applySize(from.size.height, .column, from.parent_direction, parent, viewport.h, style);
+    if (bound(from.size.min_width)) |min| style.min_width = min;
+    if (bound(from.size.max_width)) |max| style.max_width = max;
+    if (bound(from.size.min_height)) |min| style.min_height = min;
+    if (bound(from.size.max_height)) |max| style.max_height = max;
+
+    // The style compiler writes `flex-shrink: 0` beside a size of a flex box.
+    const size = from.size;
+    const sized = isSet(size.width) or isSet(size.height) or
+        size.min_width.unit != .none or size.max_width.unit != .none or
+        size.min_height.unit != .none or size.max_height.unit != .none;
+    if (from.flex != .default and sized) style.shrink = 0;
+
+    style.clip_x = from.scroll.x != .default;
+    style.clip_y = from.scroll.y != .default;
+    out.scroll_x = from.scroll.x == .scroll;
+    out.scroll_y = from.scroll.y == .scroll;
+    out.box.clip = style.clip_x or style.clip_y;
+}
+
+fn isSet(sizing: Types.Sizing) bool {
+    return sizing.type != .none and sizing.type != .grow;
+}
+
+fn bound(from: Types.Bound) ?layout.Length {
+    return switch (from.unit) {
+        .none => null,
+        .px => .{ .px = from.value },
+        .percent => .{ .percent = from.value },
+    };
+}
+
+fn applySize(
+    sizing: Types.Sizing,
+    axis: layout.Direction,
+    parent_direction: Types.Direction,
+    parent: Parent,
+    viewport: f32,
+    style: *layout.Style,
+) void {
+    const length = if (axis == .row) &style.width else &style.height;
+    const min = if (axis == .row) &style.min_width else &style.min_height;
+    const max = if (axis == .row) &style.max_width else &style.max_height;
+    const from = sizing.size;
+    switch (sizing.type) {
+        .none, .auto, .top, .bottom, .left, .right => {},
+        .fit => length.* = .fit,
+        .fixed => length.* = .{ .px = from.min },
+        .percent => length.* = .{ .percent = from.min },
+        .vp => length.* = .{ .px = viewport * from.min / 100 },
+        .grow => {
+            const is_main = (axis == .row) == (parent_direction == .row);
+            if (parent.is_flex and is_main) {
+                style.grow = true;
+            } else if (axis == .row or parent.is_flex) {
+                // Across the parent, and in a block, it is as wide as its parent.
+                style.align_self = .stretch;
+            }
+        },
+        .elastic => {
+            min.* = .{ .px = from.min };
+            max.* = .{ .px = from.max };
+        },
+        .elastic_percent => {
+            min.* = .{ .percent = from.min };
+            max.* = .{ .percent = from.max };
+        },
+        .clamp_px => {
+            min.* = .{ .px = from.min };
+            max.* = .{ .px = from.max };
+            length.* = if (axis == .row) .fit else .{ .px = from.preferred };
+        },
+        .clamp_percent => {
+            min.* = .{ .percent = from.min };
+            max.* = .{ .percent = from.max };
+            length.* = .{ .percent = from.preferred };
+        },
+        .min_max_vp => {
+            min.* = .{ .px = viewport * from.min / 100 };
+            max.* = .{ .px = viewport * from.max / 100 };
+        },
+        .min_px => min.* = .{ .px = from.min },
+        .min_percent => min.* = .{ .percent = from.min },
+        .max_px => max.* = .{ .px = from.max },
+        .max_percent => max.* = .{ .percent = from.max },
+    }
+}
+
+fn justifyOf(alignment: Types.Alignment) layout.Justify {
+    return switch (alignment) {
+        .center => .center,
+        .bottom, .end => .end,
+        .between => .between,
+        .even => .evenly,
+        else => .start,
+    };
+}
+
+fn alignOf(alignment: Types.Alignment) layout.Align {
+    return switch (alignment) {
+        .center => .center,
+        .bottom, .end => .end,
+        .none => .stretch,
+        else => .start,
+    };
+}
+
+fn applyPosition(from: *const Types.PackedPosition, out: *Resolved) void {
+    const style = &out.layout;
+    style.position = switch (from.position_type) {
+        .none => .static,
+        // Sticky boxes scroll with the page.
+        .relative, .sticky => .relative,
+        .absolute => .absolute,
+        .fixed => .fixed,
+    };
+    if (from.position_type != .sticky) {
+        style.top = offset(from.top);
+        style.right = offset(from.right);
+        style.bottom = offset(from.bottom);
+        style.left = offset(from.left);
+    }
+    if (from.position_type == .fixed) out.overlay = true;
+    if (from.position_type != .none and from.z_index > 0) out.z_index = from.z_index;
+}
+
+fn offset(from: Types.Pos) layout.Length {
+    return switch (from.type) {
+        .fixed => .{ .px = from.value },
+        .percent => .{ .percent = from.value },
+        else => .auto,
+    };
+}

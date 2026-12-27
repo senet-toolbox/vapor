@@ -28,6 +28,7 @@ pub fn navigate(path: []const u8) void {
         const len = @min(path.len, native_path_buf.len);
         @memcpy(native_path_buf[0..len], path[0..len]);
         native_request = .{ .navigate = native_path_buf[0..len] };
+        if (Vapor.Native.host) |host| host.requestRender();
     }
 }
 
@@ -37,6 +38,7 @@ pub fn back() void {
         backWasm();
     } else {
         native_request = .back;
+        if (Vapor.Native.host) |host| host.requestRender();
     }
 }
 
@@ -47,12 +49,16 @@ pub fn pushPath(path: []const u8) void {
 
 /// Leaves the app for `url`, with a full page load.
 pub fn redirect(url: []const u8) void {
-    if (isWasi) setWindowLocationWasm(url.ptr, url.len);
+    if (isWasi) {
+        setWindowLocationWasm(url.ptr, url.len);
+    } else if (Vapor.Native.host) |host| host.openUrl(url);
 }
 
 /// Opens `url` in a new tab.
 pub fn openTab(url: []const u8) void {
-    if (isWasi) Wasm.windowOpenWasm(url.ptr, url.len);
+    if (isWasi) {
+        Wasm.windowOpenWasm(url.ptr, url.len);
+    } else if (Vapor.Native.host) |host| host.openUrl(url);
 }
 
 /// The current URL path, e.g. "/users/42", without a trailing slash: a

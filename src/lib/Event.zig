@@ -335,6 +335,11 @@ pub const NativeData = struct {
 var native_string_buffer: [256:0]u8 = undefined;
 
 fn nativeString(value: []const u8) [*:0]u8 {
+    // A text field's value can be any length, and has to last until the
+    // render after the event (`.bind` copies it there).
+    if (value.len > native_string_buffer.len) {
+        if (Vapor.arena(.frame).dupeZ(u8, value)) |copy| return copy.ptr else |_| {}
+    }
     const len = @min(value.len, native_string_buffer.len);
     @memcpy(native_string_buffer[0..len], value[0..len]);
     native_string_buffer[len] = 0;

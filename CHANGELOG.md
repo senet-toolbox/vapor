@@ -4,6 +4,21 @@ All notable changes to this project are documented here. This project follows
 [Semantic Versioning](https://semver.org/): breaking changes bump the major
 version and are listed with a migration note.
 
+## [Unreleased]
+
+### Added
+
+- Apps can run in a Mac window without a browser (experimental): the module
+  `vapor-macos` shows the same pages with AppKit views, laid out by a flexbox
+  engine in Zig. See "Running in a Mac window" in the README for what it
+  covers, and `zig build macos-example`.
+
+### Fixed
+
+- Outside the browser, an event's text was cut to 256 bytes.
+- A second `setGlobalStyleVariables` reported its default theme as a
+  duplicate and wrote no variables.
+
 ## [3.12.7] — 2026-12-15
 
 ### Fixed
