@@ -137,3 +137,7 @@ test "the theme switches" {
     try ui.setHovered("nav-list", true);
     try snapshot("dark");
 }
+
+test {
+    _ = @import("services_test.zig");
+}

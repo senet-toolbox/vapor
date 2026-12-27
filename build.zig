@@ -50,6 +50,7 @@ pub fn build(b: *std.Build) void {
             .imports = &.{.{ .name = "vapor", .module = vapor_module }},
         });
         macos_module.linkFramework("AppKit", .{});
+        macos_module.linkFramework("CoreText", .{});
     }
 
     // The JS runtime the wasm talks to. It ships prebuilt in js/dist so apps
@@ -171,14 +172,16 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&run_string_table_tests.step);
     test_step.dependOn(&run_pool_tests.step);
 
-    // The native layout engine depends on nothing, so it is tested everywhere;
+    // These parts of the native host depend on nothing, so are tested everywhere;
     // the AppKit host opens a window, so only on a Mac. With an explicit
     // -Dtarget Zig does not look for the SDK, so AppKit would not be found.
-    const layout_tests = b.addTest(.{
-        .name = "native-layout-tests",
-        .root_module = b.createModule(.{ .root_source_file = b.path("native/layout.zig"), .target = target, .optimize = optimize }),
-    });
-    test_step.dependOn(&b.addRunArtifact(layout_tests).step);
+    for ([_][]const u8{ "layout", "icons" }) |name| {
+        const pure_tests = b.addTest(.{
+            .name = b.fmt("native-{s}-tests", .{name}),
+            .root_module = b.createModule(.{ .root_source_file = b.path(b.fmt("native/{s}.zig", .{name})), .target = target, .optimize = optimize }),
+        });
+        test_step.dependOn(&b.addRunArtifact(pure_tests).step);
+    }
     if (target.result.os.tag == .macos and target.query.isNativeOs()) addMacos(b, target, optimize, build_options_module, test_step);
 
     // Every extern fn must exist in the shipped runtime, or the browser refuses
@@ -408,6 +411,15 @@ pub const MacAppOptions = struct {
     config: std.Build.LazyPath,
     theme: std.Build.LazyPath,
     optimize: std.builtin.OptimizeMode,
+    /// Font files (TTF, OTF, WOFF or WOFF2) to build into the app, for
+    /// `.fontFamily` and icons.
+    fonts: []const std.Build.LazyPath = &.{},
+    /// The stylesheet of the app's icon font, e.g. bootstrap-icons.css. The
+    /// font itself goes in `fonts`.
+    icon_css: ?std.Build.LazyPath = null,
+    /// What `Vapor.fetch` of a path, such as "/api/users", is sent to. A site
+    /// sends it to where it came from, and an app comes from nowhere.
+    base_url: ?[]const u8 = null,
 };
 
 pub const MacApp = struct {
@@ -471,6 +483,19 @@ pub fn addMacApp(b: *std.Build, options: MacAppOptions) ?MacApp {
     window.addOption([]const u8, "title", options.title orelse options.name);
     window.addOption(f64, "width", @floatFromInt(options.width));
     window.addOption(f64, "height", @floatFromInt(options.height));
+    window.addOption(?[]const u8, "base_url", options.base_url);
+
+    var source: std.ArrayList(u8) = .empty;
+    for (options.fonts, 0..) |_, i| source.appendSlice(b.allocator, b.fmt("    @embedFile(\"font{d}\"),\n", .{i})) catch @panic("OOM");
+    const assets = b.createModule(.{ .root_source_file = b.addWriteFiles().add("assets.zig", b.fmt(
+        \\pub const icon_css: ?[]const u8 = {s};
+        \\pub const fonts = [_][]const u8{{
+        \\{s}}};
+        \\
+    , .{ if (options.icon_css == null) "null" else "@embedFile(\"icon_css\")", source.items })) });
+    if (options.icon_css) |css| assets.addAnonymousImport("icon_css", .{ .root_source_file = css });
+    for (options.fonts, 0..) |font, i| assets.addAnonymousImport(b.fmt("font{d}", .{i}), .{ .root_source_file = font });
+
     const exe = b.addExecutable(.{
         .name = options.name,
         .root_module = b.createModule(.{
@@ -482,6 +507,8 @@ pub fn addMacApp(b: *std.Build, options: MacAppOptions) ?MacApp {
                 .{ .name = "app", .module = app },
                 .{ .name = "vapor-macos", .module = dependency.module("vapor-macos") },
                 .{ .name = "options", .module = window.createModule() },
+                .{ .name = "assets", .module = assets },
+                .{ .name = "theme", .module = theme },
             },
         }),
     });
@@ -523,6 +550,7 @@ fn addMacos(
         .imports = &.{.{ .name = "vapor", .module = vapor }},
     });
     macos.linkFramework("AppKit", .{});
+    macos.linkFramework("CoreText", .{});
     const imports: []const std.Build.Module.Import = &.{
         .{ .name = "vapor", .module = vapor },
         .{ .name = "vapor-macos", .module = macos },

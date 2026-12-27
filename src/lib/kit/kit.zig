@@ -27,7 +27,8 @@ pub fn timestamp() i64 {
 pub fn milliTimestamp() i64 {
     var threaded: std.Io.Threaded = .init_single_threaded;
     const io = threaded.io();
-    const ts = std.Io.Timestamp.now(io, .cpu_thread);
+    // Natively that clock counts the time this thread has worked.
+    const ts = std.Io.Timestamp.now(io, if (Vapor.isWasi) .cpu_thread else .real);
     return ts.toMilliseconds();
 }
 

@@ -1144,7 +1144,7 @@ pub const Clipboard = struct {
     pub fn copy(text: []const u8) void {
         if (isWasi) {
             Wasm.copyTextWasm(text.ptr, text.len);
-        }
+        } else if (Native.host) |host| host.copyText(text);
     }
     fn paste(_: []const u8) void {}
 };

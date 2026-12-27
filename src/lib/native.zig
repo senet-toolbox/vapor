@@ -8,14 +8,32 @@ const Vapor = @import("vapor.zig");
 pub const UINode = @import("UITree.zig").UINode;
 const Event = @import("Event.zig");
 const Navigation = @import("navigation.zig");
+const Fetch = @import("fetch.zig");
+const Timers = @import("timers.zig");
 const types = @import("types.zig");
 
-/// What vapor asks of the platform it runs on.
+/// What vapor asks of the platform it runs on. Everything is called on the
+/// thread that renders, and the host calls back on it.
 pub const Host = struct {
     /// Render again soon. Several requests before that render make one.
     requestRender: *const fn () void,
     /// Open `url` outside the app.
     openUrl: *const fn (url: []const u8) void,
+    /// Milliseconds since the app started.
+    now: *const fn () f64,
+    /// Call `fireTimer(token)` once, after `ms` milliseconds.
+    after: *const fn (ms: u32, token: usize) void,
+    /// Send a request, and call `fetchDone(id, ...)` when it is over, never
+    /// before this returns. `url` and `options` are only valid until then.
+    fetch: *const fn (id: u32, url: []const u8, options: *const Fetch.Options) void,
+    /// Put `text` on the clipboard.
+    copyText: *const fn (text: []const u8) void,
+    /// Keep `value` under `key` until after the app has quit.
+    save: *const fn (key: []const u8, value: []const u8) void,
+    /// What was saved under `key`; valid until the next call.
+    load: *const fn (key: []const u8) ?[]const u8,
+    /// Forget everything saved.
+    clearSaved: *const fn () void,
 };
 
 /// The running host; null in the browser, in tests and while prerendering.
@@ -43,12 +61,90 @@ pub fn currentTheme() ?*const types.ThemeDefinition {
     return &themes[theme_index];
 }
 
-/// Shows the next theme; with two, the other one.
+/// Shows the next theme; with two, the other one. The choice is saved under
+/// "theme", as the JS runtime does.
 pub fn toggleTheme() void {
     if (theme_count == 0) return;
     theme_index = (theme_index + 1) % theme_count;
-    if (host) |h| h.requestRender();
+    const h = host orelse return;
+    h.save("theme", themes[theme_index].name);
+    h.requestRender();
 }
+
+/// Shows the theme saved by `toggleTheme`, or else, on a dark system, the one
+/// named "dark". Returns the name of the theme on screen.
+pub fn restoreTheme(system_is_dark: bool) ?[]const u8 {
+    const saved = if (host) |h| h.load("theme") else null;
+    const wanted = saved orelse if (system_is_dark) "dark" else "";
+    for (themes[0..theme_count], 0..) |theme, i| {
+        if (std.mem.eql(u8, theme.name, wanted)) theme_index = i;
+    }
+    return if (currentTheme()) |theme| theme.name else null;
+}
+
+// ── Timers ──────────────────────────────────────────────────────────────────
+
+const Timer = struct {
+    token: usize,
+    kind: Kind,
+    id: u32,
+    ms: u32,
+
+    /// Which of the functions in timers.zig started it.
+    const Kind = enum { timeout, interval, plain, frame };
+};
+
+var timers: std.ArrayList(Timer) = .empty;
+/// Never reused, so a timer that fires late finds nothing.
+var last_token: usize = 0;
+
+/// Internal: starts a timer whose callback is registered under `id`. One that
+/// `cancelTimeout` could stop is replaced.
+pub fn startTimer(kind: Timer.Kind, id: u32, ms: u32) void {
+    const h = host orelse return;
+    if (kind == .timeout or kind == .interval) stopTimer(id);
+    last_token += 1;
+    timers.append(std.heap.page_allocator, .{ .token = last_token, .kind = kind, .id = id, .ms = ms }) catch |err| {
+        Vapor.report.err("timer not started: {any}", .{err});
+        return;
+    };
+    h.after(ms, last_token);
+}
+
+/// Internal: stops the timeout or interval `id`.
+pub fn stopTimer(id: u32) void {
+    for (timers.items, 0..) |timer, i| {
+        if (timer.id != id or timer.kind == .plain or timer.kind == .frame) continue;
+        _ = timers.swapRemove(i);
+        return;
+    }
+}
+
+/// For the host: the time of the timer `token` has come.
+pub fn fireTimer(token: usize) void {
+    const h = host orelse return;
+    const index = for (timers.items, 0..) |timer, i| {
+        if (timer.token == token) break i;
+    } else return;
+    const timer = timers.items[index];
+    // Before the callback, which may start or stop the same one.
+    if (timer.kind == .interval) h.after(timer.ms, token) else _ = timers.swapRemove(index);
+    switch (timer.kind) {
+        .timeout => Vapor.timeoutCtxFired(timer.id),
+        .interval => Vapor.invokeErasedCallback(timer.id),
+        .plain => Timers.runPlainTimeout(timer.id),
+        .frame => Timers.callAnimationFrameCallback(timer.id),
+    }
+}
+
+/// For the host, when it stops: no timer fires any more.
+pub fn stopTimers() void {
+    timers.clearRetainingCapacity();
+}
+
+/// For the host: the request `id` is over. Strings are copied.
+pub const fetchDone = Fetch.finish;
+pub const Fetched = Fetch.Finished;
 
 /// A packed colour as red, green, blue (0 to 255) and alpha (0 to 1), with a
 /// theme token looked up in the theme on screen. Null when it has no colour.

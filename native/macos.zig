@@ -19,6 +19,8 @@ const Vapor = @import("vapor");
 const layout = @import("layout.zig");
 const style = @import("style.zig");
 const objc = @import("macos/objc.zig");
+const services = @import("macos/services.zig");
+const Icons = @import("icons.zig").Icons;
 
 const lib = Vapor.lib;
 const Native = lib.Native;
@@ -36,6 +38,15 @@ pub const Options = struct {
     init: *const fn () void,
     /// The page shown first.
     path: []const u8 = "/",
+    /// What `Vapor.fetch` of a path, such as "/api/users", is sent to.
+    base_url: ?[]const u8 = null,
+    /// Font files (TTF, OTF, WOFF or WOFF2), for `.fontFamily` and icons.
+    fonts: []const []const u8 = &.{},
+    /// The stylesheet of the icon font that `Icon` names classes of. The font
+    /// itself goes in `fonts`.
+    icon_css: ?[]const u8 = null,
+    /// Told the theme `run` starts with, saved or the system's.
+    themeRestored: ?*const fn (name: []const u8) void = null,
 };
 
 /// Opens the window and runs the app until it quits.
@@ -44,7 +55,7 @@ pub const Options = struct {
 /// environment it opens without taking the keyboard: `metal vapor run --mac`
 /// restarts the app after each save, while you type in the editor.
 pub fn run(options: Options) !void {
-    try start(options);
+    try open(options, true);
     const app = send(id, objc.class("NSApplication"), "sharedApplication", .{});
     _ = send(objc.BOOL, host.window, "setFrameUsingName:", .{objc.string("main")});
     _ = send(objc.BOOL, host.window, "setFrameAutosaveName:", .{objc.string("main")});
@@ -86,7 +97,9 @@ const Entry = struct {
     hovered: bool = false,
     /// The render that last had it.
     seen: u32 = 0,
-    mounted: bool = false,
+    /// The mount hook it ran, and the hook for when it goes. 0 is none.
+    mounted: u32 = 0,
+    destroy: u32 = 0,
 
     const Painted = struct { box: style.Box, text: ?style.Text };
 
@@ -106,6 +119,10 @@ const Host = struct {
     by_view: std.AutoHashMapUnmanaged(usize, *Entry) = .empty,
     families: std.StringHashMapUnmanaged(void) = .empty,
     reported: std.StringHashMapUnmanaged(void) = .empty,
+    /// Destroy hooks of the elements that went in this render.
+    destroyed: std.ArrayList(u32) = .empty,
+    icons: Icons = .{},
+    icon_arena: std.heap.ArenaAllocator,
     scratch: std.heap.ArenaAllocator,
     generation: u32 = 0,
     /// Vapor was asked to render, and will be on the next turn of the loop.
@@ -119,8 +136,13 @@ var host: Host = undefined;
 const gpa = std.heap.c_allocator;
 
 /// `run` without showing the window or waiting for events: builds the window
-/// and renders the first page in it.
+/// and renders the first page in it. For tests: it starts with the app's
+/// default theme, and has a clipboard of its own.
 pub fn start(options: Options) !void {
+    try open(options, false);
+}
+
+fn open(options: Options, shown: bool) !void {
     const pool = objc.poolPush();
     defer objc.poolPop(pool);
 
@@ -147,10 +169,30 @@ pub fn start(options: Options) !void {
         .delegate = delegate,
         .content = content,
         .history = .init(),
+        .icon_arena = .init(std.heap.page_allocator),
         .scratch = .init(std.heap.page_allocator),
     };
-    Native.host = .{ .requestRender = requestRender, .openUrl = openUrl };
+    for (options.fonts) |font| services.addFont(font);
+    if (options.icon_css) |css| host.icons = try Icons.parse(host.icon_arena.allocator(), css);
+    services.start(.{ .base_url = options.base_url, .system_clipboard = shown });
+    Native.host = .{
+        .requestRender = requestRender,
+        .openUrl = openUrl,
+        .now = services.now,
+        .after = services.after,
+        .fetch = services.fetch,
+        .copyText = services.copyText,
+        .save = services.save,
+        .load = services.load,
+        .clearSaved = services.clearSaved,
+    };
+    const size = contentSize();
+    lib.browser_width = size.w;
+    lib.browser_height = size.h;
     options.init();
+    if (shown) {
+        if (Native.restoreTheme(services.systemIsDark())) |name| if (options.themeRestored) |tell| tell(name);
+    }
     try host.history.push(options.path);
     try render();
 }
@@ -159,6 +201,7 @@ pub fn start(options: Options) !void {
 pub fn stop() void {
     const pool = objc.poolPush();
     defer objc.poolPop(pool);
+    services.stop();
     Native.host = null;
     host.generation +%= 1;
     removeStale();
@@ -171,6 +214,8 @@ pub fn stop() void {
     while (families.next()) |name| gpa.free(name.*);
     host.families.deinit(gpa);
     host.reported.deinit(gpa);
+    host.destroyed.deinit(gpa);
+    host.icon_arena.deinit();
     host.scratch.deinit();
     host.history.deinit();
 }
@@ -206,16 +251,27 @@ fn render() !void {
     lib.Animation.removal_queue.clearRetainingCapacity();
     try show();
 
+    // A page's hooks run even if the next one reuses its elements; those of an
+    // element that went as well run once.
+    const left = lib.left_page_destroy_hooks;
+    for (left, 0..) |hook, i| {
+        if (std.mem.indexOfScalar(u32, left[0..i], hook) == null) lib.invokeHooksErasedCallback(hook);
+    }
+    for (host.destroyed.items) |hook| {
+        if (std.mem.indexOfScalar(u32, left, hook) == null) lib.invokeHooksErasedCallback(hook);
+    }
+    host.destroyed.clearRetainingCapacity();
+
     if (lib.hasLayoutFunctions()) lib.onLayoutCallback();
     // By key: a callback may render, and so change the table.
     var mounts: std.ArrayList(u32) = .empty;
     defer mounts.deinit(gpa);
     var entries = host.entries.valueIterator();
     while (entries.next()) |entry| {
-        if (entry.*.mounted) continue;
-        entry.*.mounted = true;
+        // Another page's element with the same id has another hook.
         const callback = entry.*.node.on_callbacks[0];
-        if (callback != 0) try mounts.append(gpa, callback);
+        if (callback != 0 and callback != entry.*.mounted) try mounts.append(gpa, callback);
+        entry.*.mounted = callback;
     }
     for (mounts.items) |callback| lib.invokeHooksErasedCallback(callback);
 }
@@ -302,9 +358,6 @@ fn build(node: *UINode, parent: style.Parent, viewport: style.Viewport) !*Entry 
     if (node.inlineStyle) |css| {
         if (style.isLostInlineStyle(css)) reportOnce("inline style", "inline styles have no effect natively, e.g. \"{s}\" on {s}", .{ css, node.uuid });
     }
-    if (node.packed_field_ptrs) |groups| {
-        if (groups.responsive_ptr != null) reportOnce("responsive", "responsive styles have no effect natively yet, e.g. on {s}", .{node.uuid});
-    }
 
     // A probe without hover tells the kind; the entry knows if it is hovered.
     const kind = style.resolve(node, parent, viewport, false).kind;
@@ -312,10 +365,11 @@ fn build(node: *UINode, parent: style.Parent, viewport: style.Viewport) !*Entry 
     entry.resolved = style.resolve(node, parent, viewport, entry.hovered);
     if (entry.resolved.text.family) |family| entry.resolved.text.family = try internFamily(family);
     entry.box = .{ .style = entry.resolved.layout };
+    entry.destroy = node.on_callbacks[2];
 
     switch (kind) {
         .text => {
-            try setText(entry, node.text orelse "");
+            try setText(entry, if (node.type == .Icon) iconLetter(entry) else node.text orelse "");
             entry.box.measure = .{ .context = entry, .size = measureText, .minWidth = narrowestText };
         },
         .field => {
@@ -332,6 +386,20 @@ fn build(node: *UINode, parent: style.Parent, viewport: style.Viewport) !*Entry 
         },
     }
     return entry;
+}
+
+/// What to write for an icon, in the icon font.
+fn iconLetter(entry: *Entry) []const u8 {
+    const classes = entry.node.href orelse "";
+    const text = &entry.resolved.text;
+    text.family = host.icons.family;
+    text.weight = 400;
+    text.italic = false;
+    if (host.icons.find(classes)) |letter| return letter;
+    if (host.icons.letters.count() == 0) {
+        reportOnce("icons", "icons need the icon font's stylesheet and font file (icon_css and fonts), e.g. for \"{s}\"", .{classes});
+    } else reportOnce("icon", "the icon stylesheet has no \"{s}\"", .{classes});
+    return "";
 }
 
 /// Of a box's text style, what its children inherit.
@@ -401,7 +469,10 @@ fn removeStale() void {
     while (entries.next()) |entry| {
         if (entry.*.seen != host.generation) stale.append(gpa, entry.*) catch return;
     }
-    for (stale.items) |entry| remove(entry);
+    for (stale.items) |entry| {
+        if (entry.destroy != 0) host.destroyed.append(gpa, entry.destroy) catch {};
+        remove(entry);
+    }
 }
 
 /// Gives the views under `entry`, which is at `origin` in the window, their
@@ -507,6 +578,8 @@ fn updateScrolling(entry: *Entry) void {
     const scrolls = entry.resolved.scroll_x or entry.resolved.scroll_y;
     if (scrolls and entry.document == null) {
         const scroll = objc.new("NSScrollView");
+        // Or the page moves down by the title bar when the window is resized.
+        send(void, scroll, "setAutomaticallyAdjustsContentInsets:", .{objc.no});
         const document = makeView();
         send(void, scroll, "setDrawsBackground:", .{objc.no});
         send(void, scroll, "setAutohidesScrollers:", .{objc.yes});
@@ -1260,12 +1333,40 @@ pub const testing = struct {
         }
     }
 
+    /// Lets the main run loop work, for timers and requests, until `done`.
+    pub fn waitUntil(done: *const fn () bool) !void {
+        const pool = objc.poolPush();
+        defer objc.poolPop(pool);
+        var turns: usize = 0;
+        while (!done()) : (turns += 1) {
+            if (turns == 250) return error.NeverHappens;
+            _ = CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.02, 1);
+        }
+        try settle();
+    }
+
+    /// What the app copied, if anything. Valid until the next call.
+    pub fn copied() ?[]const u8 {
+        const pool = objc.poolPush();
+        defer objc.poolPop(pool);
+        const S = struct {
+            var buffer: [1024]u8 = undefined;
+        };
+        return std.fmt.bufPrint(&S.buffer, "{s}", .{services.copiedText() orelse return null}) catch null;
+    }
+
     fn find(element: []const u8) !*Entry {
         return host.entries.get(element) orelse error.ElementNotFound;
     }
 
     pub fn exists(element: []const u8) bool {
         return host.entries.contains(element);
+    }
+
+    /// Whether the element is in the window; a hidden one exists, but is not.
+    pub fn visible(element: []const u8) bool {
+        const entry = host.entries.get(element) orelse return false;
+        return objc.isYes(send(objc.BOOL, entry.view, "isDescendantOf:", .{host.content}));
     }
 
     /// The element's box in the window's coordinates, from the top left.

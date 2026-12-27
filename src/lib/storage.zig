@@ -1,4 +1,4 @@
-//! localStorage and cookies.
+//! localStorage and cookies. A native host keeps what is stored itself.
 
 const Vapor = @import("vapor.zig");
 const Wasm = @import("wasm.zig");
@@ -8,12 +8,23 @@ const std = @import("std");
 pub fn clearPersistentStorage() void {
     if (Vapor.isWasi) {
         Wasm.clearLocalStorageWasm();
-    } else {}
+    } else if (Vapor.Native.host) |host| host.clearSaved();
+}
+
+fn write(key: []const u8, value: []const u8) void {
+    if (Vapor.isWasi) {
+        Wasm.setLocalStorageStringWasm(key.ptr, key.len, value.ptr, value.len);
+    } else if (Vapor.Native.host) |host| host.save(key, value);
+}
+
+fn read(key: []const u8) ?[]const u8 {
+    if (Vapor.isWasi) return std.mem.span(Wasm.getLocalStorageStringWasm(key.ptr, key.len) orelse return null);
+    const host = Vapor.Native.host orelse return null;
+    return host.load(key);
 }
 
 /// Saves `value` in localStorage under `key`: a string, number, bool or enum.
 pub fn store(key: []const u8, value: anytype) void {
-    if (!Vapor.isWasi) return;
     switch (@typeInfo(@TypeOf(value))) {
         // Numbers and bools go through the string binding: localStorage holds
         // strings anyway, and the number binding takes a u32, so negative,
@@ -24,21 +35,11 @@ pub fn store(key: []const u8, value: anytype) void {
                 Vapor.report.err("store: could not format '{s}': {any}", .{ key, err });
                 return;
             };
-            Wasm.setLocalStorageStringWasm(key.ptr, key.len, text.ptr, text.len);
+            write(key, text);
         },
-        .pointer => |ptr| {
-            switch (ptr.size) {
-                .slice => {
-                    Wasm.setLocalStorageStringWasm(key.ptr, key.len, value.ptr, value.len);
-                },
-                else => {
-                    Wasm.setLocalStorageStringWasm(key.ptr, key.len, value.ptr, value.len);
-                },
-            }
-        },
+        .pointer => write(key, value),
         .@"enum" => {
-            const string = @tagName(value);
-            Wasm.setLocalStorageStringWasm(key.ptr, key.len, string.ptr, string.len);
+            write(key, @tagName(value));
         },
         else => {
             Vapor.report.err("Cannot store non string or int float types TYPE: {any}", .{@TypeOf(value)});
@@ -49,11 +50,9 @@ pub fn store(key: []const u8, value: anytype) void {
 /// Reads back what `store` saved under `key` as a `T`; `null` if the key is
 /// missing or does not parse as `T`. Exported as `Vapor.load`.
 pub fn getStore(comptime T: type, key: []const u8) ?T {
-    if (!Vapor.isWasi) return null;
     switch (T) {
         []const u8 => {
-            const string = Wasm.getLocalStorageStringWasm(key.ptr, key.len) orelse return null;
-            const value = std.mem.span(string);
+            const value = read(key) orelse return null;
             const handle = Vapor.storage_table.replaceOrAddStr(key, value) catch |err| {
                 Vapor.report.err("getStore: could not intern '{s}': {any}", .{ key, err });
                 return null;
@@ -65,12 +64,10 @@ pub fn getStore(comptime T: type, key: []const u8) ?T {
             // A missing key is null, not 0: the old u32 binding could not
             // tell "never stored" from "stored zero".
             .int, .float, .bool => {
-                const string = Wasm.getLocalStorageStringWasm(key.ptr, key.len) orelse return null;
-                return parseStored(T, std.mem.span(string));
+                return parseStored(T, read(key) orelse return null);
             },
             else => if (@typeInfo(T) == .@"enum") {
-                const string = Wasm.getLocalStorageStringWasm(key.ptr, key.len) orelse return null;
-                const value = std.mem.span(string);
+                const value = read(key) orelse return null;
                 const handle = Vapor.storage_table.replaceOrAddStr(key, value) catch |err| {
                     Vapor.report.err("getStore: could not intern '{s}': {any}", .{ key, err });
                     return null;

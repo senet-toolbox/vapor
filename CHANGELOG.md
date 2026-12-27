@@ -12,10 +12,14 @@ version and are listed with a migration note.
   `vapor-macos` shows the same pages with AppKit views, laid out by a flexbox
   engine in Zig. `addMacApp` in vapor's build.zig adds `zig build macos` to
   an app. See "Running in a Mac window" in the README for what it covers.
+- In that window, `fetch`, `timeout`, `loopInterval`, `store` and `load`, the
+  clipboard, icons, responsive styles, `onMount` and `onDestroy` work as in
+  the browser. `addMacApp` takes `fonts`, `icon_css` and `base_url`.
 
 ### Fixed
 
-- Outside the browser, an event's text was cut to 256 bytes.
+- Outside the browser, an event's text was cut to 256 bytes, and
+  `milliTimestamp`, so `throttle`, counted only the time the thread worked.
 - A second `setGlobalStyleVariables` reported its default theme as a
   duplicate and wrote no variables.
 

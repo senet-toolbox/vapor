@@ -79,7 +79,7 @@ pub fn isSupported(element: Types.ElementType) bool {
         .FlexBox, .Block, .Box, .Rectangle, .Intersection, .Layout, .Page, ._If => true,
         .Hooks, .HooksCtx, .Bind, .Form, .FieldSet, .List, .ListItem => true,
         .Button, .CtxButton, .ButtonCycle, .SubmitButton, .Link, .RedirectLink => true,
-        .Text, .TextFmt, .Heading, .Header, .Label, .Code, .Span => true,
+        .Text, .TextFmt, .Heading, .Header, .Label, .Code, .Span, .Icon => true,
         .TextField, .Spacer, .Noop => true,
         else => false,
     };
@@ -100,7 +100,7 @@ pub fn isLink(element: Types.ElementType) bool {
 pub fn resolve(node: *const UINode, parent: Parent, viewport: Viewport, hovered: bool) Resolved {
     var out: Resolved = .{
         .kind = switch (node.type) {
-            .Text, .TextFmt, .Heading, .Header, .Label, .Code, .Span => .text,
+            .Text, .TextFmt, .Heading, .Header, .Label, .Code, .Span, .Icon => .text,
             .TextField, .TextArea => .field,
             else => .box,
         },
@@ -116,16 +116,63 @@ pub fn resolve(node: *const UINode, parent: Parent, viewport: Viewport, hovered:
         out.layout.margin = edges(spacing.margin);
     }
     if (groups.visual_ptr) |visual| applyVisual(visual, &out);
+    const screens: Screens = if (groups.responsive_ptr) |responsive| .of(responsive, viewport.w) else .{};
+    for (screens.slice()) |screen| {
+        if (screen.padding) |padding| out.layout.padding = edges(padding);
+        if (screen.margin) |margin| out.layout.margin = edges(margin);
+        if (screen.visual) |visual| applyVisual(visual, &out);
+    }
     if (groups.interactive_ptr) |interactive| {
         out.has_hover = interactive.has_hover;
         if (hovered and interactive.has_hover) applyVisual(&interactive.hover, &out);
     }
     out.layout.border = out.box.border;
-    if (groups.layout_ptr) |packed_layout| applyLayout(packed_layout, parent, viewport, &out);
+    if (groups.layout_ptr) |packed_layout| applyLayout(packed_layout, parent, viewport, false, &out);
+    for (screens.slice()) |screen| applyLayout(screen.layout, parent, viewport, true, &out);
     if (groups.position_ptr) |position| applyPosition(position, &out);
     if (node.layer != .none) out.overlay = true;
     return out;
 }
+
+/// What `.responsive` sets for a window's width, in the order it applies. The
+/// breakpoints are those of the @media rules in src/lib/CSSGenerator.zig.
+const Screens = struct {
+    items: [2]Screen = undefined,
+    len: usize = 0,
+
+    const Screen = struct {
+        layout: *const Types.PackedLayout,
+        visual: ?*const Types.PackedVisual,
+        padding: ?Types.Padding,
+        margin: ?Types.Margin,
+    };
+
+    fn of(from: *const Types.PackedResponsive, width: f32) Screens {
+        var out: Screens = .{};
+        if (width < 768) {
+            out.add(from, 0, &from.mobile_layout, &from.mobile_visual);
+        } else {
+            out.add(from, 2, &from.tablet_layout, &from.tablet_visual);
+            if (width >= 1024) out.add(from, 1, &from.desktop_layout, &from.desktop_visual);
+        }
+        return out;
+    }
+
+    fn add(self: *Screens, from: *const Types.PackedResponsive, i: usize, sizes: *const Types.PackedLayout, visual: *const Types.PackedVisual) void {
+        if (!from.flags_layout[i]) return;
+        self.items[self.len] = .{
+            .layout = sizes,
+            .visual = if (from.flags_visual[i]) visual else null,
+            .padding = if (from.has_padding[i]) from.spacing[i].padding else null,
+            .margin = if (from.has_margin[i]) from.spacing[i].margin else null,
+        };
+        self.len += 1;
+    }
+
+    fn slice(self: *const Screens) []const Screen {
+        return self.items[0..self.len];
+    }
+};
 
 /// What a browser's own stylesheet does.
 fn elementDefaults(node: *const UINode, parent: Parent, out: *Resolved) void {
@@ -222,17 +269,25 @@ fn applyVisual(visual: *const Types.PackedVisual, out: *Resolved) void {
     if (visual.cursor != .default) out.box.pointer = visual.cursor == .pointer;
 }
 
-fn applyLayout(from: *const Types.PackedLayout, parent: Parent, viewport: Viewport, out: *Resolved) void {
+/// `is_override`: `from` changes a layout applied before, for a screen size,
+/// and what it leaves unset stays.
+fn applyLayout(from: *const Types.PackedLayout, parent: Parent, viewport: Viewport, is_override: bool, out: *Resolved) void {
     const style = &out.layout;
-    if (from.flex == .hidden) style.hidden = true;
-    out.is_flex = from.flex != .default and from.flex != .hidden;
+    if (from.flex != .default) {
+        style.hidden = from.flex == .hidden;
+        out.is_flex = !style.hidden;
+    }
     const alignment = from.layout;
-    if (out.is_flex) {
+    if (from.flex != .default and out.is_flex) {
         style.direction = if (from.direction == .row) .row else .column;
-        style.justify = .start;
-        style.align_items = .stretch;
-        style.gap = @floatFromInt(from.spacing);
-        style.wrap = from.flex_wrap == .wrap or from.flex_wrap == .wrap_reverse;
+        if (!is_override) {
+            style.justify = .start;
+            style.align_items = .stretch;
+        }
+    }
+    if (out.is_flex) {
+        if (from.spacing > 0) style.gap = @floatFromInt(from.spacing);
+        if (from.flex_wrap != .none) style.wrap = from.flex_wrap == .wrap or from.flex_wrap == .wrap_reverse;
     }
     if (alignment.x != .none and alignment.y != .none) {
         const row = from.direction == .row;
@@ -260,10 +315,14 @@ fn applyLayout(from: *const Types.PackedLayout, parent: Parent, viewport: Viewpo
         size.min_height.unit != .none or size.max_height.unit != .none;
     if (from.flex != .default and sized) style.shrink = 0;
 
-    style.clip_x = from.scroll.x != .default;
-    style.clip_y = from.scroll.y != .default;
-    out.scroll_x = from.scroll.x == .scroll;
-    out.scroll_y = from.scroll.y == .scroll;
+    if (from.scroll.x != .default) {
+        style.clip_x = true;
+        out.scroll_x = from.scroll.x == .scroll;
+    }
+    if (from.scroll.y != .default) {
+        style.clip_y = true;
+        out.scroll_y = from.scroll.y == .scroll;
+    }
     out.box.clip = style.clip_x or style.clip_y;
 }
 

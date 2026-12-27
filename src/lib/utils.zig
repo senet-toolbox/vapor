@@ -25,9 +25,10 @@ pub fn isDesktop() bool {
 }
 
 /// Whether the window is narrower than 768px, the same breakpoint the
-/// `.responsive(.mobile, ...)` styles use. Always false outside the browser.
+/// `.responsive(.mobile, ...)` styles use. Always false in tests and while
+/// prerendering.
 pub fn isMobile() bool {
-    if (!Vapor.isWasi) return false;
+    if (!Vapor.isWasi and Vapor.Native.host == null) return false;
     if (Vapor.browser_width < 768) {
         return true;
     } else {

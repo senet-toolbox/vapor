@@ -802,20 +802,30 @@ pub const Request = struct {
             Vapor.report.info("fetch {s}: {s}", .{ self.url, json });
         }
 
+        const delay_ms: ?u32 = switch (self.mock) {
+            .delay => |d| switch (d) {
+                .ms => |ms| ms,
+                .secs => |s| @as(u32, @intFromFloat(s * 1000)),
+            },
+            else => null,
+        };
         if (Vapor.isWasi) {
-            if (self.mock == .delay) {
-                const delay_ms = switch (self.mock) {
-                    .delay => |d| switch (d) {
-                        .ms => |ms| ms,
-                        .secs => |s| @as(u32, @intFromFloat(s * 1000)),
-                    },
-                    else => 0,
-                };
-                Vapor.timeout("delayed-mocked-req", delay_ms, Vapor.Wasm.fetchWasm, .{ self.url.ptr, self.url.len, id, json.ptr, json.len });
+            if (delay_ms) |ms| {
+                Vapor.timeout("delayed-mocked-req", ms, Vapor.Wasm.fetchWasm, .{ self.url.ptr, self.url.len, id, json.ptr, json.len });
             } else {
                 Vapor.Wasm.fetchWasm(self.url.ptr, self.url.len, id, json.ptr, json.len);
             }
+        } else if (Vapor.Native.host) |host| {
+            if (delay_ms) |ms| {
+                Vapor.timeout("delayed-mocked-req", ms, sendNatively, .{ self, id });
+            } else host.fetch(id, self.url, &self.http_req);
         }
+    }
+
+    fn sendNatively(self: *Request, id: u32) void {
+        // Cancelled, or sent again, while it waited.
+        if (self.entry.in_flight_id != id) return;
+        if (Vapor.Native.host) |host| host.fetch(id, self.url, &self.http_req);
     }
 
     /// Drops the result of the request in flight; its `.handle` callback will not
@@ -857,6 +867,60 @@ fn invokeCallbackDirect(comptime cb: anytype, result: Result, args: anytype) voi
 
 fn cleanupCallback(id: u32) void {
     _ = fetch_callback_registry.remove(id);
+}
+
+/// How a request a native host sent has ended.
+pub const Finished = struct {
+    /// Null when no answer came.
+    status: ?u16 = null,
+    body: []const u8 = "",
+    url: []const u8 = "",
+    content_type: []const u8 = "",
+    redirected: bool = false,
+    elapsed_ms: u32 = 0,
+    /// Without an answer, why.
+    message: []const u8 = "",
+    kind: ErrorKind = .network,
+};
+
+/// Internal: hands `finished` to the request `id`, as `resumecallback` does
+/// in the browser.
+pub fn finish(id: u32, finished: Finished) void {
+    const cb = (fetch_callback_registry.fetchRemove(id) orelse return).value;
+    if (cb.generation != cb.entry_ptr.generation) return;
+
+    const keep = struct {
+        fn keep(arena: std.mem.Allocator, text: []const u8) []const u8 {
+            return arena.dupe(u8, text) catch "";
+        }
+    }.keep;
+    const arena = cb.entry_ptr.allocator();
+    const body = keep(arena, finished.body);
+    const url = keep(arena, finished.url);
+    const status = finished.status orelse 0;
+    if (status >= 200 and status < 300) {
+        cb.call(.{ .ok = .{
+            .status = status,
+            .body = body,
+            .headers = null,
+            .url = url,
+            .content_type = keep(arena, finished.content_type),
+            .content_length = body.len,
+            .elapsed_ms = finished.elapsed_ms,
+            .redirected = finished.redirected,
+        } });
+    } else {
+        const phrase = if (finished.status) |code| @as(std.http.Status, @enumFromInt(code)).phrase() orelse "" else finished.message;
+        cb.call(.{ .err = .{
+            .code = status,
+            .message = keep(arena, phrase),
+            .body = body,
+            .url = url,
+            .elapsed_ms = finished.elapsed_ms,
+            .kind = if (finished.status != null) .http else finished.kind,
+        } });
+    }
+    Vapor.cycle();
 }
 
 pub export fn resumecallback(id: u32, resp_ptr: [*:0]u8) callconv(.c) void {

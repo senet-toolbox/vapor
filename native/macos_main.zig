@@ -6,6 +6,8 @@ const std = @import("std");
 const app = @import("app");
 const macos = @import("vapor-macos");
 const options = @import("options");
+const assets = @import("assets");
+const Theme = @import("theme");
 
 pub const std_options: std.Options = if (@hasDecl(app, "std_options")) app.std_options else .{};
 
@@ -14,11 +16,21 @@ fn init() void {
     app.init();
 }
 
+/// As the JS runtime does, so the app's own idea of the theme fits.
+fn themeRestored(name: []const u8) void {
+    if (!@hasDecl(Theme, "setTheme") or !@hasDecl(Theme, "Mode")) return;
+    if (std.meta.stringToEnum(Theme.Mode, name)) |mode| Theme.setTheme(mode);
+}
+
 pub fn main() !void {
     try macos.run(.{
         .title = options.title,
         .width = options.width,
         .height = options.height,
         .init = init,
+        .base_url = options.base_url,
+        .fonts = &assets.fonts,
+        .icon_css = assets.icon_css,
+        .themeRestored = themeRestored,
     });
 }

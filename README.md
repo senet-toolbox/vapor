@@ -526,19 +526,31 @@ other packages, add them to the `.app` module of what `addMacApp` returns,
 which is null when not on a Mac. `zig build macos-example` in this repository
 runs `native/example`.
 
-Covered: boxes, rows and stacks, text and headings, buttons, links and routes,
-text fields with `.bind`, forms, scrolling, hover styles, borders, and themes.
+What a page gets from `template.html` and the server, a window needs to be told:
+
+```zig
+    // Fonts for `.fontFamily` and icons: TTF, OTF, WOFF or WOFF2.
+    .fonts = &.{b.path("assets/fonts/bootstrap-icons.woff2")},
+    // The icon font's stylesheet, which says what letter "bi bi-house" is.
+    .icon_css = b.path("assets/css/bootstrap-icons.css"),
+    // Where `Vapor.fetch("/api/users", ...)` goes.
+    .base_url = "https://example.com",
+```
+
+Covered: boxes, rows and stacks, text and headings, icons, buttons, links and
+routes, text fields with `.bind`, forms, scrolling, hover and responsive
+styles, borders, and themes; `fetch` with cookies, timers and intervals,
+`Vapor.store` and `Vapor.load` (kept in the app's preferences), the clipboard,
+`onMount` and `onDestroy`.
 
 Not covered yet:
 
-- Elements: images, icons, SVG, `Html`, tables, `TextArea`, video, canvas.
+- Elements: images, SVG, `Html`, tables, `TextArea`, video, canvas.
 - Styles: anything written as CSS (`.inlineStyle`, rules for a `.class`),
-  responsive styles, shadows, gradients, transforms, transitions, animations.
-- Browser features: `fetch`, timers, storage, clipboard, `Vapor.focus`,
-  `onDestroy`, global listeners, `Event.formData`, and your own JS `extern fn`s.
+  shadows, gradients, transforms, transitions, animations.
+- Browser features: `document.cookie`, `Vapor.focus`, global listeners, `Event.formData`, and your own JS `extern fn`s.
 
-Unsupported elements, inline styles and responsive styles are logged once
-when a page uses them; the rest has no effect without a message.
+Unsupported elements and inline styles are logged once when a page uses them; the rest has no effect without a message.
 
 ## Static generation
 

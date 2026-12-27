@@ -140,13 +140,7 @@ const API = struct {
 
     /// Runtime export: Runs the plain timeout callback `id`.
     pub fn timeoutCallBackId(id: usize) callconv(.c) void {
-        const key: u32 = @intCast(id);
-        const func = Vapor.callback_registry.get(key) orelse return;
-        defer _ = Vapor.callback_registry.remove(key);
-        @call(.auto, func, .{});
-        if (Vapor.mode == .atomic) {
-            Vapor.cycle();
-        }
+        @import("timers.zig").runPlainTimeout(@intCast(id));
     }
 };
 

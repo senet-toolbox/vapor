@@ -46,6 +46,7 @@ pub fn runOnAnimationFrame(callback: anytype, args: anytype) u32 {
     if (Vapor.isWasi) {
         return Wasm.requestAnimationFrameWasm(callback_id);
     }
+    Vapor.Native.startTimer(.frame, callback_id, 16);
     return 0;
 }
 
@@ -60,14 +61,12 @@ pub export fn callAnimationFrameCallback(callback_ptr: u32) void {
     }
 }
 
-/// Milliseconds since the page loaded (`performance.now()`); 0 outside the
-/// browser.
+/// Milliseconds since the page loaded (`performance.now()`) or the native app
+/// started; 0 in tests and while prerendering.
 pub fn nowMs() f64 {
-    if (Vapor.isWasi) {
-        return Vapor.performance_now();
-    } else {
-        return 0;
-    }
+    if (Vapor.isWasi) return Vapor.performance_now();
+    const host = Vapor.Native.host orelse return 0;
+    return host.now();
 }
 
 /// Calls `callback` with `args` every `delay_ms` milliseconds. `name`
@@ -89,7 +88,7 @@ pub fn loopInterval(name: []const u8, delay_ms: u32, callback: anytype, args: an
 
     if (Vapor.isWasi) {
         Wasm.createInterval(callback_id, delay_ms);
-    }
+    } else Vapor.Native.startTimer(.interval, callback_id, delay_ms);
 }
 
 /// Calls `cb` with `args` once, after `ms` milliseconds. `callback_name`
@@ -132,9 +131,7 @@ pub fn timeout(callback_name: []const u8, ms: u32, cb: anytype, args: anytype) v
 
     if (Vapor.isWasi) {
         Wasm.timeoutCtx(ms, callback_id);
-    } else {
-        return;
-    }
+    } else Vapor.Native.startTimer(.timeout, callback_id, ms);
 }
 
 /// Stops the timeout started under `callback_name`, if it has not fired.
@@ -142,7 +139,7 @@ pub fn cancelTimeout(callback_name: []const u8) void {
     const callback_id = Vapor.hashKey(callback_name);
     if (Vapor.isWasi) {
         Wasm.cancelTimeoutWasm(callback_id);
-    }
+    } else Vapor.Native.stopTimer(callback_id);
     if (Vapor.ctx_callback_registry.fetchRemove(callback_id)) |kv| kv.value.data.deinitFn(kv.value);
 }
 
@@ -165,9 +162,14 @@ pub fn registerTimeout(ms: u32, cb: *const fn () void) void {
     };
     if (Vapor.isWasi) {
         Wasm.timeout(ms, id);
-    } else {
-        return;
-    }
+    } else Vapor.Native.startTimer(.plain, id, ms);
+}
+
+/// Internal: runs the callback `registerTimeout` registered, once.
+pub fn runPlainTimeout(id: u32) void {
+    const kv = Vapor.callback_registry.fetchRemove(id) orelse return;
+    kv.value();
+    if (Vapor.mode == .atomic) Vapor.cycle();
 }
 
 /// Runs `callback` with `args` inside a view transition
