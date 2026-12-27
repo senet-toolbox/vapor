@@ -175,7 +175,7 @@ pub fn build(b: *std.Build) void {
     // These parts of the native host depend on nothing, so are tested everywhere;
     // the AppKit host opens a window, so only on a Mac. With an explicit
     // -Dtarget Zig does not look for the SDK, so AppKit would not be found.
-    for ([_][]const u8{ "layout", "icons" }) |name| {
+    for ([_][]const u8{ "layout", "icons", "svg" }) |name| {
         const pure_tests = b.addTest(.{
             .name = b.fmt("native-{s}-tests", .{name}),
             .root_module = b.createModule(.{ .root_source_file = b.path(b.fmt("native/{s}.zig", .{name})), .target = target, .optimize = optimize }),
@@ -417,6 +417,9 @@ pub const MacAppOptions = struct {
     /// The stylesheet of the app's icon font, e.g. bootstrap-icons.css. The
     /// font itself goes in `fonts`.
     icon_css: ?std.Build.LazyPath = null,
+    /// Files of the app to build in for `Graphic`, such as "assets/logo.svg".
+    /// It finds them as on the site, under "/assets/logo.svg".
+    files: []const []const u8 = &.{},
     /// What `Vapor.fetch` of a path, such as "/api/users", is sent to. A site
     /// sends it to where it came from, and an app comes from nowhere.
     base_url: ?[]const u8 = null,
@@ -529,12 +532,23 @@ pub fn addMacApp(b: *std.Build, options: MacAppOptions) ?MacApp {
 
     var source: std.ArrayList(u8) = .empty;
     for (options.fonts, 0..) |_, i| source.appendSlice(b.allocator, b.fmt("    @embedFile(\"font{d}\"),\n", .{i})) catch @panic("OOM");
+    var file_paths: std.ArrayList(u8) = .empty;
+    var file_data: std.ArrayList(u8) = .empty;
+    for (options.files, 0..) |file, i| {
+        file_paths.appendSlice(b.allocator, b.fmt("    \"/{f}\",\n", .{std.zig.fmtString(file)})) catch @panic("OOM");
+        file_data.appendSlice(b.allocator, b.fmt("    @embedFile(\"file{d}\"),\n", .{i})) catch @panic("OOM");
+    }
     const assets = b.createModule(.{ .root_source_file = b.addWriteFiles().add("assets.zig", b.fmt(
         \\pub const icon_css: ?[]const u8 = {s};
         \\pub const fonts = [_][]const u8{{
         \\{s}}};
+        \\pub const file_paths = [_][]const u8{{
+        \\{s}}};
+        \\pub const file_data = [_][]const u8{{
+        \\{s}}};
         \\
-    , .{ if (options.icon_css == null) "null" else "@embedFile(\"icon_css\")", source.items })) });
+    , .{ if (options.icon_css == null) "null" else "@embedFile(\"icon_css\")", source.items, file_paths.items, file_data.items })) });
+    for (options.files, 0..) |file, i| assets.addAnonymousImport(b.fmt("file{d}", .{i}), .{ .root_source_file = b.path(file) });
     if (options.icon_css) |css| assets.addAnonymousImport("icon_css", .{ .root_source_file = css });
     for (options.fonts, 0..) |font, i| assets.addAnonymousImport(b.fmt("font{d}", .{i}), .{ .root_source_file = font });
 

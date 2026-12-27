@@ -14,7 +14,64 @@ pub const Rgba = Types.Rgba;
 pub const UINode = lib.Native.UINode;
 
 /// How a node is shown.
-pub const Kind = enum { box, text, field };
+pub const Kind = enum { box, text, field, image };
+
+/// Where an element is shown, against where it is laid out. Its neighbours do
+/// not notice.
+pub const Transform = struct {
+    /// In pixels, and in parts of its own size.
+    x: f32 = 0,
+    y: f32 = 0,
+    x_share: f32 = 0,
+    y_share: f32 = 0,
+    scale_x: f32 = 1,
+    scale_y: f32 = 1,
+    /// The point that stays in place when scaling, in parts of its size.
+    origin: [2]f32 = .{ 0.5, 0.5 },
+    /// It is also turned, which is not shown.
+    turns: bool = false,
+
+    pub fn apply(self: Transform, frame: layout.Rect) layout.Rect {
+        const w = frame.w * self.scale_x;
+        const h = frame.h * self.scale_y;
+        return .{
+            .x = frame.x + self.x + self.x_share * frame.w + (frame.w - w) * self.origin[0],
+            .y = frame.y + self.y + self.y_share * frame.h + (frame.h - h) * self.origin[1],
+            .w = w,
+            .h = h,
+        };
+    }
+
+    pub fn scales(self: Transform) bool {
+        return self.scale_x != 1 or self.scale_y != 1;
+    }
+
+    /// As CSS does, each step happens within the ones before it.
+    fn set(self: *Transform, from: Types.PackedTransform) void {
+        self.* = .{ .origin = self.origin };
+        for (lib.packed_transforms.get(from.type_ptr) orelse return) |step| switch (step) {
+            .none => {},
+            .translateX => switch (from.size_type) {
+                .px => self.x += self.scale_x * from.trans_x,
+                .percent => self.x_share += self.scale_x * from.trans_x / 100,
+                else => {},
+            },
+            .translateY => switch (from.size_type) {
+                .px => self.y += self.scale_y * from.trans_y,
+                .percent => self.y_share += self.scale_y * from.trans_y / 100,
+                else => {},
+            },
+            .scale => {
+                self.scale_x *= from.scale_size;
+                self.scale_y *= from.scale_size;
+            },
+            .scaleX => self.scale_x *= from.scale_size,
+            .scaleY => self.scale_y *= from.scale_size,
+            .rotate, .rotateX, .rotateY => self.turns = self.turns or from.deg != 0,
+            .rotateXYZ => self.turns = self.turns or from.x != 0 or from.y != 0 or from.z != 0,
+        };
+    }
+};
 
 /// What the text inside an element looks like. Children inherit it.
 pub const Text = struct {
@@ -70,6 +127,10 @@ pub const Resolved = struct {
     layout: layout.Style,
     box: Box,
     text: Text,
+    transform: Transform = .{},
+    /// Of an SVG.
+    fill: ?Rgba = null,
+    stroke: ?Rgba = null,
     scroll_x: bool = false,
     scroll_y: bool = false,
     z_index: i16 = 0,
@@ -96,7 +157,7 @@ pub fn isSupported(element: Types.ElementType) bool {
         .Hooks, .HooksCtx, .Bind, .Form, .FieldSet, .List, .ListItem => true,
         .Button, .CtxButton, .ButtonCycle, .SubmitButton, .Link, .RedirectLink => true,
         .Text, .TextFmt, .Heading, .Header, .Label, .Code, .Span, .Icon => true,
-        .TextField, .Spacer, .Noop => true,
+        .TextField, .Spacer, .Noop, .Svg, .Graphic => true,
         else => false,
     };
 }
@@ -118,6 +179,7 @@ pub fn resolve(node: *const UINode, parent: Parent, viewport: Viewport, hovered:
         .kind = switch (node.type) {
             .Text, .TextFmt, .Heading, .Header, .Label, .Code, .Span, .Icon => .text,
             .TextField, .TextArea => .field,
+            .Svg, .Graphic => .image,
             else => .box,
         },
         .layout = .{},
@@ -138,9 +200,14 @@ pub fn resolve(node: *const UINode, parent: Parent, viewport: Viewport, hovered:
         if (screen.margin) |margin| out.layout.margin = edges(margin);
         if (screen.visual) |visual| applyVisual(visual, &out);
     }
+    if (groups.transforms_ptr) |transforms| {
+        out.transform.origin = originOf(transforms.transform_origin);
+        if (transforms.has_transform) out.transform.set(transforms.transform);
+    }
     if (groups.interactive_ptr) |interactive| {
         out.has_hover = interactive.has_hover;
         if (hovered and interactive.has_hover) applyVisual(&interactive.hover, &out);
+        if (hovered and interactive.has_hover_transform) out.transform.set(interactive.hover_transform);
     }
     out.layout.border = out.box.border;
     if (groups.layout_ptr) |packed_layout| applyLayout(packed_layout, parent, viewport, false, &out);
@@ -148,6 +215,16 @@ pub fn resolve(node: *const UINode, parent: Parent, viewport: Viewport, hovered:
     if (groups.position_ptr) |position| applyPosition(position, &out);
     if (node.layer != .none) out.overlay = true;
     return out;
+}
+
+fn originOf(origin: Types.TransformOrigin) [2]f32 {
+    return switch (origin) {
+        .default => .{ 0.5, 0.5 },
+        .top, .top_center => .{ 0.5, 0 },
+        .bottom, .bottom_center => .{ 0.5, 1 },
+        .right, .center_right => .{ 1, 0.5 },
+        .left, .center_left => .{ 0, 0.5 },
+    };
 }
 
 /// What `.responsive` sets for a window's width, in the order it applies. The
@@ -206,7 +283,7 @@ fn elementDefaults(node: *const UINode, parent: Parent, out: *Resolved) void {
     }
     // The page template gives `min-width: 0` to divs only.
     out.layout.holds_width = switch (node.type) {
-        .FlexBox, .Block, .Box, .Rectangle, .Layout, .Page, ._If, .Hooks, .HooksCtx, .Bind => false,
+        .FlexBox, .Block, .Box, .Rectangle, .Layout, .Page, ._If, .Hooks, .HooksCtx, .Bind, .Graphic => false,
         else => true,
     };
     switch (node.type) {
@@ -248,6 +325,8 @@ fn edges(sides: anytype) layout.Edges {
 fn applyVisual(visual: *const Types.PackedVisual, out: *Resolved) void {
     if (lib.Native.resolveColor(visual.background)) |color| out.box.background = color;
     if (lib.Native.resolveColor(visual.text_color)) |color| out.text.color = color;
+    if (lib.Native.resolveColor(visual.fill)) |color| out.fill = color;
+    if (lib.Native.resolveColor(visual.stroke)) |color| out.stroke = color;
     if (visual.font_size > 0) out.text.size = @floatFromInt(visual.font_size);
     if (visual.font_weight > 0) out.text.weight = visual.font_weight;
     if (visual.font_style != .default) out.text.italic = visual.font_style == .italic;

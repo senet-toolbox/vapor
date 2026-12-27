@@ -22,6 +22,12 @@ fn themeRestored(name: []const u8) void {
     if (std.meta.stringToEnum(Theme.Mode, name)) |mode| Theme.setTheme(mode);
 }
 
+const files = blk: {
+    var out: [assets.file_paths.len]macos.File = undefined;
+    for (&out, assets.file_paths, assets.file_data) |*file, path, data| file.* = .{ .path = path, .data = data };
+    break :blk out;
+};
+
 pub fn main() !void {
     try macos.run(.{
         .title = options.title,
@@ -31,6 +37,7 @@ pub fn main() !void {
         .base_url = options.base_url,
         .fonts = &assets.fonts,
         .icon_css = assets.icon_css,
+        .files = &files,
         .themeRestored = themeRestored,
     });
 }

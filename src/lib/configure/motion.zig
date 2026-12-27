@@ -31,7 +31,7 @@ pub fn configureTransforms(ui_node: *UINode, style: *const Vapor.Style) u32 {
 
     if (style.visual) |visual| {
         if (visual.transform) |transform| {
-            var packed_transform: types.PackedTransform = undefined;
+            var packed_transform: types.PackedTransform = .{};
             // I updated this so that it is the frame allocator
             packed_transform.set(&transform);
             Configuration.packed_transforms.transform = packed_transform;
@@ -57,7 +57,9 @@ pub fn configureTransforms(ui_node: *UINode, style: *const Vapor.Style) u32 {
 }
 
 fn handleTransform(transform: types.Transform, hash: *u32) types.PackedTransform {
-    var packed_transform: types.PackedTransform = undefined;
+    // Not `undefined`: `type` is not set below, and its bytes are hashed into
+    // the class name.
+    var packed_transform: types.PackedTransform = .{};
     packed_transform.size_type = transform.size_type;
     packed_transform.scale_size = transform.scale_size;
     packed_transform.trans_x = transform.trans_x;
@@ -166,7 +168,7 @@ pub fn configureInteractive(ui_node: *UINode, style: *const Vapor.Style) u32 {
         }
 
         if (hover.transform) |transform| {
-            var packed_transform: types.PackedTransform = undefined;
+            var packed_transform: types.PackedTransform = .{};
             packed_transform.set(&transform);
             Configuration.packed_interactive.hover_transform = packed_transform;
         }

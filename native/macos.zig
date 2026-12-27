@@ -21,6 +21,7 @@ const style = @import("style.zig");
 const objc = @import("macos/objc.zig");
 const services = @import("macos/services.zig");
 const Icons = @import("icons.zig").Icons;
+const svg = @import("svg.zig");
 
 const lib = Vapor.lib;
 const Native = lib.Native;
@@ -45,8 +46,16 @@ pub const Options = struct {
     /// The stylesheet of the icon font that `Icon` names classes of. The font
     /// itself goes in `fonts`.
     icon_css: ?[]const u8 = null,
+    /// What `Graphic` finds under the path it names.
+    files: []const File = &.{},
     /// Told the theme `run` starts with, saved or the system's.
     themeRestored: ?*const fn (name: []const u8) void = null,
+};
+
+pub const File = struct {
+    /// As a site would serve it: "/assets/logo.svg".
+    path: []const u8,
+    data: []const u8,
 };
 
 /// Opens the window and runs the app until it quits.
@@ -92,6 +101,11 @@ const Entry = struct {
     attributed: ?id = null,
     attributes: ?style.Text = null,
     one_line: ?layout.Size = null,
+    /// An NSImage of the SVG, made for `drawn_for`.
+    image: ?id = null,
+    drawing: ?svg.Drawing = null,
+    drawn_for: ?u64 = null,
+    scaled: bool = false,
     word_width: ?f32 = null,
 
     hovered: bool = false,
@@ -122,6 +136,7 @@ const Host = struct {
     /// Destroy hooks of the elements that went in this render.
     destroyed: std.ArrayList(u32) = .empty,
     icons: Icons = .{},
+    files: []const File,
     icon_arena: std.heap.ArenaAllocator,
     scratch: std.heap.ArenaAllocator,
     generation: u32 = 0,
@@ -169,6 +184,7 @@ fn open(options: Options, shown: bool) !void {
         .delegate = delegate,
         .content = content,
         .history = .init(),
+        .files = options.files,
         .icon_arena = .init(std.heap.page_allocator),
         .scratch = .init(std.heap.page_allocator),
     };
@@ -376,6 +392,10 @@ fn build(node: *UINode, parent: style.Parent, viewport: style.Viewport) !*Entry 
             try updateField(entry);
             entry.box.measure = .{ .context = entry, .size = measureField, .minWidth = narrowestField };
         },
+        .image => {
+            try updateImage(entry);
+            entry.box.measure = .{ .context = entry, .size = measureImage, .minWidth = narrowestImage };
+        },
         .box => {
             const inherited: style.Parent = .{ .text = childText(entry.resolved.text), .is_flex = entry.resolved.is_flex };
             var children = node.children();
@@ -506,6 +526,7 @@ fn remove(entry: *Entry) void {
     }
     if (entry.document) |document| objc.release(document);
     if (entry.attributed) |attributed| objc.release(attributed);
+    if (entry.image) |image| objc.release(image);
     send(void, entry.view, "removeFromSuperview", .{});
     objc.release(entry.view);
     gpa.free(entry.text);
@@ -529,7 +550,16 @@ fn removeStale() void {
 /// Gives the views under `entry`, which is at `origin` in the window, their
 /// frames and order. Overlays are collected for the window instead.
 fn place(arena: std.mem.Allocator, entry: *Entry, overlays: *std.ArrayList(*Entry), origin: layout.Rect) std.mem.Allocator.Error!void {
-    setFrame(entry.view, entry.box.frame);
+    const frame = entry.box.frame;
+    const transform = entry.resolved.transform;
+    if (transform.turns) reportOnce("rotate", "elements are not rotated yet, e.g. {s}", .{entry.node.uuid});
+    const shown = transform.apply(frame);
+    setFrame(entry.view, shown);
+    if (transform.scales() or entry.scaled) {
+        // What is inside keeps its own measures and is drawn at the scale.
+        entry.scaled = transform.scales();
+        send(void, entry.view, "setBoundsSize:", .{objc.Size{ .width = frame.w, .height = frame.h }});
+    }
     paint(entry);
     if (entry.kind == .field) placeField(entry);
     if (entry.kind != .box) return;
@@ -540,7 +570,7 @@ fn place(arena: std.mem.Allocator, entry: *Entry, overlays: *std.ArrayList(*Entr
     while (next) |box| : (next = box.next_sibling) {
         const child: *Entry = @fieldParentPtr("box", box);
         if (box.style.hidden) continue;
-        const at: layout.Rect = .{ .x = origin.x + box.frame.x, .y = origin.y + box.frame.y };
+        const at: layout.Rect = .{ .x = origin.x + shown.x - frame.x + box.frame.x, .y = origin.y + shown.y - frame.y + box.frame.y };
         if (child.resolved.overlay) {
             box.frame.x = at.x;
             box.frame.y = at.y;
@@ -601,7 +631,7 @@ fn paint(entry: *Entry) void {
 fn describe(entry: *Entry) void {
     const node = entry.node;
     const view = entry.view;
-    const role: ?[]const u8 = if (style.isButton(node.type)) "AXButton" else if (style.isLink(node.type)) "AXLink" else if (entry.kind == .text) "AXStaticText" else null;
+    const role: ?[]const u8 = if (style.isButton(node.type)) "AXButton" else if (style.isLink(node.type)) "AXLink" else if (entry.kind == .text) "AXStaticText" else if (entry.kind == .image and node.aria_label != null) "AXImage" else null;
     send(void, view, "setAccessibilityElement:", .{objc.boolean(role != null)});
     if (role) |name| send(void, view, "setAccessibilityRole:", .{objc.string(name)});
     if (node.aria_label) |label| {
@@ -617,10 +647,10 @@ fn describe(entry: *Entry) void {
 }
 
 fn appendText(out: *std.ArrayList(u8), node: *UINode) !void {
-    if (node.text) |text| {
+    if (node.text) |text| if (node.type != .Svg) {
         if (out.items.len > 0) try out.append(gpa, ' ');
         try out.appendSlice(gpa, text);
-    }
+    };
     var children = node.children();
     while (children.next()) |child| try appendText(out, child);
 }
@@ -836,6 +866,151 @@ fn longestWord(entry: *Entry) f32 {
     }
     entry.word_width = widest;
     return widest;
+}
+
+// ── SVG ─────────────────────────────────────────────────────────────────────
+
+/// Makes the entry's image, if what it shows or its colours changed.
+fn updateImage(entry: *Entry) !void {
+    const node = entry.node;
+    const source = if (node.type == .Svg) node.text orelse "" else fileAt(node.href orelse "") orelse "";
+    const look = entry.resolved;
+    const theme = if (Native.currentTheme()) |current| current.name else "";
+
+    var hasher: std.hash.Wyhash = .init(0);
+    hasher.update(source);
+    hasher.update(theme);
+    for ([_]?Rgba{ look.text.color, look.fill, look.stroke }) |color| {
+        if (color) |c| hasher.update(&std.mem.toBytes([4]f32{ @floatFromInt(c.r), @floatFromInt(c.g), @floatFromInt(c.b), c.a })) else hasher.update("none");
+    }
+    const wanted = hasher.final();
+    if (entry.drawn_for == wanted) return;
+    entry.drawn_for = wanted;
+    entry.painted = null;
+    if (entry.image) |old| objc.release(old);
+    entry.image = null;
+    entry.drawing = null;
+    if (source.len == 0) return;
+
+    const drawing = try svg.prepare(host.scratch.allocator(), source, .{
+        .color = svgColor(look.text.color),
+        .fill = if (look.fill) |color| svgColor(color) else null,
+        .stroke = if (look.stroke) |color| svgColor(color) else null,
+        .on_root = node.type == .Svg,
+    }, .{ .find = themeVariable }) orelse return reportOnce("no svg", "{s} has no <svg> to show", .{node.uuid});
+    const data = send(id, objc.class("NSData"), "dataWithBytes:length:", .{ drawing.markup.ptr, drawing.markup.len });
+    const made = send(id, objc.class("NSImage"), "alloc", .{});
+    entry.image = send(?id, made, "initWithData:", .{data}) orelse return reportOnce("bad svg", "the SVG of {s} cannot be read", .{node.uuid});
+    entry.drawing = drawing;
+    // Its markup goes with this render.
+    entry.drawing.?.markup = "";
+}
+
+fn svgColor(color: Rgba) svg.Color {
+    return .{ .r = color.r, .g = color.g, .b = color.b, .a = color.a };
+}
+
+fn fileAt(path: []const u8) ?[]const u8 {
+    for (host.files) |file| if (std.mem.eql(u8, file.path, path)) return file.data;
+    if (host.reported.contains(path)) return null;
+    // The path is gone after this render.
+    const key = host.icon_arena.allocator().dupe(u8, path) catch return null;
+    reportOnce(key, "\"{s}\" is not in the app; add it to `files` of addMacApp in build.zig", .{path});
+    return null;
+}
+
+/// What the page template's CSS would find for `--name`: a colour of the
+/// theme is its three numbers.
+fn themeVariable(_: *const anyopaque, name: []const u8) ?[]const u8 {
+    const theme = Native.currentTheme() orelse return null;
+    inline for (@typeInfo(@TypeOf(theme.theme)).@"struct".fields) |field| {
+        if (std.mem.eql(u8, field.name, name)) switch (field.type) {
+            []const u8 => return @field(theme.theme, field.name),
+            Vapor.Types.Color => switch (@field(theme.theme, field.name)) {
+                .Literal => |c| return std.fmt.allocPrint(host.scratch.allocator(), "{d},{d},{d}", .{ c.r, c.g, c.b }) catch null,
+                .Thematic => return null,
+            },
+            else => return null,
+        };
+    }
+    return null;
+}
+
+/// The size of the entry's SVG with `room` for it. An `Svg` is the drawing, so
+/// the size it was given is the drawing's; a `Graphic` is a box around one.
+fn drawingSize(entry: *const Entry, room: ?f32) svg.Drawing.Size {
+    const drawing = entry.drawing orelse return .{ .w = 0, .h = 0 };
+    if (entry.node.type == .Graphic) return drawing.size(null, null, room);
+    const box = entry.resolved.layout;
+    const width: ?f32 = switch (box.width) {
+        // Decided before its content is measured.
+        .px, .percent => room,
+        else => null,
+    };
+    const height: ?f32 = switch (box.height) {
+        .px => |h| @max(0, h - box.padding.top - box.padding.bottom - box.border.top - box.border.bottom),
+        else => null,
+    };
+    return drawing.size(width, height, room);
+}
+
+fn measureImage(context: *anyopaque, room: ?f32) layout.Size {
+    const size = drawingSize(@ptrCast(@alignCast(context)), room);
+    return .{ .w = size.w, .h = size.h };
+}
+
+fn narrowestImage(context: *anyopaque) f32 {
+    const entry: *const Entry = @ptrCast(@alignCast(context));
+    if (entry.node.type == .Graphic) return 0;
+    if (entry.resolved.layout.width == .px) return entry.resolved.layout.width.px;
+    return if (entry.drawing) |drawing| drawing.width orelse 0 else 0;
+}
+
+fn drawImage(entry: *const Entry, area: layout.Rect) void {
+    const image = entry.image orelse return;
+    const drawing = entry.drawing orelse return;
+    var into = area;
+    if (entry.node.type == .Graphic) {
+        // Aligned as the only child of its box.
+        const size = drawingSize(entry, area.w);
+        into.w = size.w;
+        into.h = size.h;
+        const box = entry.resolved.layout;
+        if (entry.resolved.is_flex) {
+            const row = box.direction == .row;
+            const along: f32 = switch (box.justify) {
+                .start, .between => 0,
+                .center, .evenly => 0.5,
+                .end => 1,
+            };
+            const across: f32 = switch (box.align_items) {
+                .start, .stretch => 0,
+                .center => 0.5,
+                .end => 1,
+            };
+            into.x += (area.w - size.w) * (if (row) along else across);
+            into.y += (area.h - size.h) * (if (row) across else along);
+        }
+    }
+    const natural = send(objc.Size, image, "size", .{});
+    const w: f32 = @floatCast(natural.width);
+    const h: f32 = @floatCast(natural.height);
+    if (w <= 0 or h <= 0) return;
+    if (drawing.view_box == null) {
+        // Nothing says how to scale it.
+        into.w = w;
+        into.h = h;
+    } else if (!drawing.stretches) {
+        const scale = @min(into.w / w, into.h / h);
+        into.x += (into.w - w * scale) / 2;
+        into.y += (into.h - h * scale) / 2;
+        into.w = w * scale;
+        into.h = h * scale;
+    }
+    const over: usize = 2;
+    send(void, image, "drawInRect:fromRect:operation:fraction:respectFlipped:hints:", .{
+        rectOf(into.x, into.y, into.w, into.h), objc.Rect{}, over, @as(f64, 1), objc.yes, @as(?id, null),
+    });
 }
 
 // ── Text fields ─────────────────────────────────────────────────────────────
@@ -1337,6 +1512,17 @@ fn drawRect(view: id, _: objc.Sel, _: objc.Rect) callconv(.c) void {
         send(void, path, "fill", .{});
     }
 
+    if (entry.kind == .image) {
+        const padding = entry.resolved.layout.padding;
+        const left = padding.left + border.left;
+        const top = padding.top + border.top;
+        return drawImage(entry, .{
+            .x = left,
+            .y = top,
+            .w = @as(f32, @floatCast(size.width)) - left - padding.right - border.right,
+            .h = @as(f32, @floatCast(size.height)) - top - padding.bottom - border.bottom,
+        });
+    }
     if (entry.kind != .text) return;
     const attributed = entry.attributed orelse return;
     const padding = entry.resolved.layout.padding;
@@ -1528,6 +1714,24 @@ pub const testing = struct {
 
     pub fn path() []const u8 {
         return host.history.current();
+    }
+
+    /// The colour drawn at a point of the window, from the top left.
+    pub fn colorAt(x: f64, y: f64) !Rgba {
+        const pool = objc.poolPush();
+        defer objc.poolPop(pool);
+        const bounds = send(objc.Rect, host.content, "bounds", .{});
+        const image = send(?id, host.content, "bitmapImageRepForCachingDisplayInRect:", .{bounds}) orelse return error.NoImage;
+        send(void, host.content, "cacheDisplayInRect:toBitmapImageRep:", .{ bounds, image });
+        const scale = @as(f64, @floatFromInt(send(isize, image, "pixelsWide", .{}))) / bounds.size.width;
+        const raw = send(?id, image, "colorAtX:y:", .{ @as(isize, @intFromFloat(x * scale)), @as(isize, @intFromFloat(y * scale)) }) orelse return error.OutsideTheWindow;
+        const space = send(id, objc.class("NSColorSpace"), "sRGBColorSpace", .{});
+        const color = send(?id, raw, "colorUsingColorSpace:", .{space}) orelse return error.NoColor;
+        return .{ .r = byte(color, "redComponent"), .g = byte(color, "greenComponent"), .b = byte(color, "blueComponent"), .a = @floatCast(send(f64, color, "alphaComponent", .{})) };
+    }
+
+    fn byte(color: id, comptime part: [:0]const u8) u8 {
+        return @intFromFloat(@round(std.math.clamp(send(f64, color, part, .{}), 0, 1) * 255));
     }
 
     /// How opaque AppKit draws `color`.

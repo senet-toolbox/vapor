@@ -546,21 +546,25 @@ What a page gets from `template.html` and the server, a window needs to be told:
     .fonts = &.{b.path("assets/fonts/bootstrap-icons.woff2")},
     // The icon font's stylesheet, which says what letter "bi bi-house" is.
     .icon_css = b.path("assets/css/bootstrap-icons.css"),
+    // What `Graphic(.{ .src = "/assets/logo.svg" })` shows.
+    .files = &.{"assets/logo.svg"},
     // Where `Vapor.fetch("/api/users", ...)` goes.
     .base_url = "https://example.com",
 ```
 
 Covered: boxes, rows and stacks, text and headings, icons, buttons, links and
-routes, text fields with `.bind`, forms, scrolling, hover, flex sizes,
-responsive and text styles, borders, and themes; `fetch` with cookies, timers and intervals,
+routes, SVG (`Svg` and `Graphic`), text fields with `.bind`, forms, scrolling,
+hover, flex sizes, responsive and text styles, borders, `.transform` that moves
+or scales, and themes; `fetch` with cookies, timers and intervals,
 `Vapor.store` and `Vapor.load` (kept in the app's preferences), the clipboard,
 `onMount` and `onDestroy`.
 
 Not covered yet:
 
-- Elements: images, SVG, `Html`, tables, `TextArea`, video, canvas.
+- Elements: images, `Html`, tables, `TextArea`, video, canvas.
 - Styles: anything written as CSS (`.inlineStyle`, rules for a `.class`),
-  shadows, gradients, transforms, transitions, animations.
+  shadows, gradients, rotation, transitions, animations. An SVG is drawn still,
+  and colours in it with an alpha are to be written `rgba(...)`, not `#rrggbbaa`.
 - Browser features: `document.cookie`, `Vapor.focus`, global listeners, `Event.formData`, and your own JS `extern fn`s.
 
 Unsupported elements and inline styles are logged once when a page uses them; the rest has no effect without a message.

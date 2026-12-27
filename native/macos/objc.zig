@@ -59,6 +59,7 @@ pub fn send(comptime R: type, target: id, selector: [:0]const u8, args: anytype)
         2 => @as(*const fn (id, Sel, fields[0].type, fields[1].type) callconv(.c) R, @ptrCast(f))(target, s, args[0], args[1]),
         3 => @as(*const fn (id, Sel, fields[0].type, fields[1].type, fields[2].type) callconv(.c) R, @ptrCast(f))(target, s, args[0], args[1], args[2]),
         4 => @as(*const fn (id, Sel, fields[0].type, fields[1].type, fields[2].type, fields[3].type) callconv(.c) R, @ptrCast(f))(target, s, args[0], args[1], args[2], args[3]),
+        6 => @as(*const fn (id, Sel, fields[0].type, fields[1].type, fields[2].type, fields[3].type, fields[4].type, fields[5].type) callconv(.c) R, @ptrCast(f))(target, s, args[0], args[1], args[2], args[3], args[4], args[5]),
         9 => @as(*const fn (id, Sel, fields[0].type, fields[1].type, fields[2].type, fields[3].type, fields[4].type, fields[5].type, fields[6].type, fields[7].type, fields[8].type) callconv(.c) R, @ptrCast(f))(target, s, args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7], args[8]),
         else => @compileError("send: unsupported number of arguments"),
     };

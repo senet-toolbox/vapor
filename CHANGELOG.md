@@ -18,6 +18,10 @@ version and are listed with a migration note.
   `imports` the packages, files and modules the app uses.
 - `.textTransform`, `.letterSpacing`, `.lineHeight` and `.overflowWrap`, for
   what needed `.inlineStyle`, which has no effect in a Mac window.
+- In that window, `Svg` and `Graphic` are drawn, with the page's `fill`,
+  `stroke`, `currentColor` and theme variables. `addMacApp` takes `files`, what
+  `Graphic` loads from the site in a browser. `.transform` and
+  `.hover(.{ .transform = ... })` move and scale.
 - Sizes for rows and columns that needed `.inlineStyle` too:
   `.width(.growFrom(240))` (CSS `flex: 1 1 240px`), `.growShare(2, 220)`
   (`flex: 2 1 220px`) and `.growFromContent` (`flex: 1 1 auto`), with
@@ -34,6 +38,8 @@ version and are listed with a migration note.
   styles.
 - Outside the browser, an event's text was cut to 256 bytes, and
   `milliTimestamp`, so `throttle`, counted only the time the thread worked.
+- The class name of an element with a `.transform` was made from a byte that
+  was never set, so it could differ between builds.
 - A second `setGlobalStyleVariables` reported its default theme as a
   duplicate and wrote no variables.
 

@@ -223,6 +223,133 @@ test "opacity past the ends is held to them, as in CSS" {
     try expectEqual(0.5, ui.opacityOf(.{ .a = 0.5 }));
 }
 
+const square = "<svg viewBox=\"0 0 10 10\" fill=\"none\" xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"10\" height=\"10\"/></svg>";
+const wide_mark = "<svg viewBox=\"0 0 20 10\" xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"20\" height=\"10\"/></svg>";
+const themed = "<svg viewBox=\"0 0 10 10\" xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"10\" height=\"10\" fill=\"rgba(var(--accent))\"/></svg>";
+const current = "<svg width=\"12\" height=\"6\" xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"12\" height=\"6\" fill=\"currentColor\"/></svg>";
+
+fn svgPage() void {
+    Vapor.Row().children({
+        for ([_][]const u8{ "red", "green", "blue", "accent" }, [_]Vapor.Types.Color{ .hex("#ff0000"), .hex("#00ff00"), .hex("#0000ff"), .palette(.accent) }) |name, color| {
+            Vapor.Box().id(name).size(.squarePx(10)).background(color).children({});
+        }
+    });
+    Vapor.Stack().id("drawings").layout(.top_left).spacing(10).children({
+        Vapor.Svg(.{ .svg = square }).id("svg").size(.squarePx(30)).fill(.hex("#ff0000")).end();
+        // Its box is wider than it is: it stays in proportion, in the middle.
+        Vapor.Svg(.{ .svg = square }).id("letterboxed").width(.px(90)).height(.px(30)).fill(.hex("#ff0000")).end();
+        Vapor.Svg(.{ .svg = themed }).id("themed").size(.squarePx(30)).end();
+        Vapor.Row().id("colored").textColor(.hex("#0000ff")).children({
+            Vapor.Svg(.{ .svg = current }).id("current").end();
+        });
+        Vapor.Graphic(.{ .src = "/assets/mark.svg" }).id("graphic").layout(.center).size(.squarePx(40)).fill(.hex("#00ff00")).end();
+        Vapor.Graphic(.{ .src = "/assets/missing.svg" }).id("missing").size(.squarePx(10)).end();
+        Vapor.Svg(.{ .svg = "<svg><g" }).id("broken").size(.squarePx(10)).end();
+    });
+}
+
+/// The colour at a point of `element` is the one of the plain box `same_as`,
+/// whatever the display makes of it.
+fn expectColor(same_as: []const u8, element: []const u8, across: f32, down: f32) !void {
+    const wanted = try colorIn(same_as, 0.5, 0.5);
+    const got = try colorIn(element, across, down);
+    errdefer std.debug.print("{s} at {d}, {d}: {any}, not {any}\n", .{ element, across, down, got, wanted });
+    try std.testing.expectApproxEqAbs(1, got.a, 0.01);
+    for ([3]u8{ wanted.r, wanted.g, wanted.b }, [3]u8{ got.r, got.g, got.b }) |want, is| {
+        try std.testing.expectApproxEqAbs(@as(f32, @floatFromInt(want)), @as(f32, @floatFromInt(is)), 4);
+    }
+}
+
+fn colorIn(element: []const u8, across: f32, down: f32) !Vapor.Types.Rgba {
+    const box = try ui.frame(element);
+    return ui.colorAt(box.x + box.w * across, box.y + box.h * down);
+}
+
+/// Nothing is drawn there; the window shows through.
+fn expectNothing(element: []const u8, across: f32, down: f32) !void {
+    try expectEqual(0, (try colorIn(element, across, down)).a);
+}
+
+test "svg takes the page's colours and sizes" {
+    // Two of the drawings are missing, which is reported.
+    const level = std.testing.log_level;
+    std.testing.log_level = .err;
+    defer std.testing.log_level = level;
+    try macos.start(.{
+        .files = &.{.{ .path = "/assets/mark.svg", .data = wide_mark }},
+        .init = struct {
+            fn f() void {
+                Vapor.init(.{});
+                Vapor.setGlobalStyleVariables(.{ .themes = &.{
+                    .{ .name = "light", .theme = Theme.Light, .default = true },
+                    .{ .name = "dark", .theme = Theme.Dark },
+                } });
+                Vapor.Page(.{ .route = "/" }, svgPage, null);
+            }
+        }.f,
+    });
+    defer macos.stop();
+    try expectColor("red", "svg", 0.1, 0.1);
+    try expectColor("red", "letterboxed", 0.5, 0.1);
+    try expectNothing("letterboxed", 0.2, 0.5);
+    try expectColor("accent", "themed", 0.5, 0.5);
+    // With no size from the page it has its own.
+    const own = try ui.frame("current");
+    try expectEqual(12, own.w);
+    try expectEqual(6, own.h);
+    try expectColor("blue", "current", 0.5, 0.5);
+    // Twice as wide as high, so half of its square box.
+    try expectColor("green", "graphic", 0.1, 0.5);
+    try expectNothing("graphic", 0.5, 0.15);
+    try expect(ui.exists("broken"));
+
+    lib.toggleTheme();
+    try ui.settle();
+    try expectColor("accent", "themed", 0.5, 0.5);
+}
+
+fn movedPage() void {
+    Vapor.Box().id("box").pos(.relative).width(.px(200)).height(.px(32)).children({
+        Vapor.Text("Search").id("label").pos(.{ .type = .absolute, .left = .px(12), .top = .percent(50) })
+            .transform(.{ .trans_y = -50, .scale_size = 0.5, .size_type = .percent, .type = &.{ .translateY, .scale } }).end();
+    });
+    Vapor.Box().id("up").width(.px(40)).height(.px(20)).transform(.up(5)).children({
+        Vapor.Button(count, .{&fired}).id("inside").width(.px(40)).height(.px(20)).children({});
+    });
+    Vapor.Box().id("next").width(.px(40)).height(.px(20)).children({});
+    Vapor.Box().id("corner").width(.px(40)).height(.px(20)).transform(.scaleDecimal(2)).transformOrigin(.left).children({});
+    Vapor.Box().id("grows").width(.px(40)).height(.px(20)).hover(.{ .transform = .scaleDecimal(1.5) }).children({});
+}
+
+test "transforms move and scale without the neighbours noticing" {
+    try macos.start(.{ .init = struct {
+        fn f() void {
+            Vapor.init(.{});
+            Vapor.Page(.{ .route = "/" }, movedPage, null);
+        }
+    }.f });
+    defer macos.stop();
+    fired = 0;
+    // Centered in its box, whatever its own height.
+    const label = try ui.frame("label");
+    try std.testing.expectApproxEqAbs(16, label.y + label.h / 2, 0.01);
+    try expectEqual(12, label.h);
+    try expect(label.x > 12);
+    try expectEqual(27, (try ui.frame("up")).y);
+    try expectEqual(27, (try ui.frame("inside")).y);
+    try expectEqual(52, (try ui.frame("next")).y);
+    try ui.click("inside");
+    try expectEqual(1, fired);
+    const corner = try ui.frame("corner");
+    try expectEqual(0, corner.x);
+    try expectEqual(80, corner.w);
+    try expectEqual(62, corner.y);
+    try ui.setHovered("grows", true);
+    try expectEqual(60, (try ui.frame("grows")).w);
+    try ui.setHovered("grows", false);
+    try expectEqual(40, (try ui.frame("grows")).w);
+}
+
 const long_word = "a_word_without_any_place_to_break_that_is_wider_than_its_box";
 
 fn textPage() void {
