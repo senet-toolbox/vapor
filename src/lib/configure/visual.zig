@@ -321,6 +321,21 @@ pub fn checkVisual(visual: *const types.Visual, packet_visual: *types.PackedVisu
         }
     }
 
+    if (visual.letter_spacing) |letter_spacing| {
+        packet_visual.has_letter_spacing = true;
+        packet_visual.letter_spacing = letter_spacing;
+    }
+    if (visual.line_height) |line_height| {
+        packet_visual.has_line_height = true;
+        packet_visual.line_height = line_height;
+    }
+    if (visual.text_transform) |text_transform| {
+        packet_visual.text_transform = text_transform;
+    }
+    if (visual.overflow_wrap) |overflow_wrap| {
+        packet_visual.overflow_wrap = overflow_wrap;
+    }
+
     if (visual.blur) |blur| {
         packet_visual.blur = blur;
     }

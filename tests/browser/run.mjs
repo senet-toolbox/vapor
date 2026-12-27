@@ -529,6 +529,9 @@ const tests = {
       "@media (min-width: 1024px) {\n  .resp { gap: 8px; }\n}",
     ], "@media rules");
 
+    const text = await p.evaluate(`(() => { const s = getComputedStyle(document.getElementById("text-styles")); return [s.textTransform, s.letterSpacing, s.lineHeight, s.overflowWrap].join(" "); })()`);
+    assertEqual(text, "uppercase 0.5px 30px anywhere", "text styles");
+
     const classOf = (id) => p.evaluate(`document.getElementById("${id}").className`);
     assertEqual((await classOf("class-a")).includes("user-a"), true, "#class-a has user-a");
     assertEqual((await classOf("class-b")).includes("user-b"), true, "#class-b has user-b");

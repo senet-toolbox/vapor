@@ -369,7 +369,7 @@ fn build(node: *UINode, parent: style.Parent, viewport: style.Viewport) !*Entry 
 
     switch (kind) {
         .text => {
-            try setText(entry, if (node.type == .Icon) iconLetter(entry) else node.text orelse "");
+            try setText(entry, if (node.type == .Icon) iconLetter(entry) else try shownText(node.text orelse "", entry.resolved.text));
             entry.box.measure = .{ .context = entry, .size = measureText, .minWidth = narrowestText };
         },
         .field => {
@@ -386,6 +386,57 @@ fn build(node: *UINode, parent: style.Parent, viewport: style.Viewport) !*Entry 
         },
     }
     return entry;
+}
+
+/// `text` as CSS shows it: its spaces and its case. Valid until the next
+/// render.
+fn shownText(text: []const u8, look: style.Text) ![]const u8 {
+    const arena = host.scratch.allocator();
+    const spaced = switch (look.spaces) {
+        .keep => text,
+        .collapse, .keep_lines => |spaces| try collapse(arena, text, spaces == .keep_lines),
+    };
+    return switch (look.transform) {
+        .default, .none => spaced,
+        .uppercase => objc.utf8Of(send(id, objc.string(spaced), "uppercaseString", .{})),
+        .lowercase => objc.utf8Of(send(id, objc.string(spaced), "lowercaseString", .{})),
+        .capitalize => capitalized: {
+            var out: std.ArrayList(u8) = .empty;
+            var starts_word = true;
+            var letters = std.unicode.Utf8View.initUnchecked(if (std.unicode.utf8ValidateSlice(spaced)) spaced else return spaced).iterator();
+            while (letters.nextCodepointSlice()) |letter| {
+                const is_space = letter.len == 1 and std.ascii.isWhitespace(letter[0]);
+                // Not `capitalizedString`, which makes the rest lowercase.
+                const shown = if (starts_word and !is_space) objc.utf8Of(send(id, objc.string(letter), "uppercaseString", .{})) else letter;
+                try out.appendSlice(arena, shown);
+                starts_word = is_space;
+            }
+            break :capitalized out.items;
+        },
+    };
+}
+
+/// One space for any run of spaces and line breaks, and none at the ends.
+fn collapse(arena: std.mem.Allocator, text: []const u8, keep_lines: bool) ![]const u8 {
+    const needed = for (text, 0..) |c, i| {
+        if (!std.ascii.isWhitespace(c)) continue;
+        if (c != ' ' or i == 0 or i + 1 == text.len or text[i + 1] == ' ') break true;
+    } else false;
+    if (!needed) return text;
+    var out: std.ArrayList(u8) = .empty;
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |line| {
+        var words = std.mem.tokenizeAny(u8, line, &std.ascii.whitespace);
+        var first = true;
+        while (words.next()) |word| {
+            const separate = if (first and keep_lines) false else out.items.len > 0;
+            if (separate) try out.append(arena, ' ');
+            try out.appendSlice(arena, word);
+            first = false;
+        }
+        if (keep_lines and lines.index != null) try out.append(arena, '\n');
+    }
+    return out.items;
 }
 
 /// What to write for an icon, in the icon font.
@@ -615,6 +666,7 @@ extern "c" const NSFontAttributeName: id;
 extern "c" const NSForegroundColorAttributeName: id;
 extern "c" const NSParagraphStyleAttributeName: id;
 extern "c" const NSUnderlineStyleAttributeName: id;
+extern "c" const NSKernAttributeName: id;
 extern "c" const NSStrikethroughStyleAttributeName: id;
 extern "c" const NSBaselineOffsetAttributeName: id;
 
@@ -640,7 +692,7 @@ fn setText(entry: *Entry, text: []const u8) !void {
 
 fn attributesOf(text: style.Text) id {
     const font = fontOf(text);
-    const line_height: f64 = @ceil(text.size * style.Text.line_height);
+    const line_height: f64 = if (text.line_height) |height| height else @ceil(text.lineHeight());
     const paragraph = send(id, objc.new("NSMutableParagraphStyle"), "autorelease", .{});
     send(void, paragraph, "setMinimumLineHeight:", .{line_height});
     send(void, paragraph, "setMaximumLineHeight:", .{line_height});
@@ -656,9 +708,11 @@ fn attributesOf(text: style.Text) id {
     set(attributes, NSFontAttributeName, font);
     set(attributes, NSForegroundColorAttributeName, nsColor(text.color));
     set(attributes, NSParagraphStyleAttributeName, paragraph);
+    if (text.letter_spacing != 0) set(attributes, NSKernAttributeName, number(text.letter_spacing));
     // CSS puts half of the extra line height above the text, AppKit all of it.
+    // A line lower than the font is short of the same halves.
     const natural = send(f64, font, "ascender", .{}) - send(f64, font, "descender", .{});
-    set(attributes, NSBaselineOffsetAttributeName, number(@max(0, (line_height - natural) / 2)));
+    set(attributes, NSBaselineOffsetAttributeName, number((line_height - natural) / 2));
     if (text.underline) set(attributes, NSUnderlineStyleAttributeName, number(1));
     if (text.strike) set(attributes, NSStrikethroughStyleAttributeName, number(1));
     return attributes;
@@ -745,7 +799,14 @@ fn measureText(context: *anyopaque, max_width: ?f32) layout.Size {
     };
     const width = max_width orelse return one_line;
     if (width >= one_line.w or entry.resolved.text.nowrap) return one_line;
-    return textBounds(attributed, @max(width, 1));
+    return textBounds(attributed, wrapWidth(entry, width));
+}
+
+/// How wide the lines of a text `width` wide may be. AppKit breaks a word too
+/// long for its line; unless `.overflowWrap` asks for it, CSS lets it stick
+/// out.
+fn wrapWidth(entry: *Entry, width: f32) f32 {
+    return @max(1, if (entry.resolved.text.breaks_words) width else @max(width, longestWord(entry)));
 }
 
 /// The longest word's width.
@@ -753,13 +814,25 @@ fn narrowestText(context: *anyopaque) f32 {
     const entry: *Entry = @ptrCast(@alignCast(context));
     if (entry.resolved.text.ellipsis) return 0;
     if (entry.resolved.text.nowrap) return measureText(context, null).w;
+    if (entry.resolved.text.narrower_than_words) return @min(entry.resolved.text.size, longestWord(entry));
+    return longestWord(entry);
+}
+
+fn longestWord(entry: *Entry) f32 {
     if (entry.word_width) |width| return width;
     var widest: f32 = 0;
     const attributes = attributesOf(entry.resolved.text);
     var words = std.mem.tokenizeAny(u8, entry.text, " \n\t");
     while (words.next()) |word| {
-        const size = send(objc.Size, objc.string(word), "sizeWithAttributes:", .{attributes});
-        widest = @max(widest, @as(f32, @floatCast(@ceil(size.width))));
+        // A line may also break after a hyphen between letters.
+        var from: usize = 0;
+        for (word, 1..) |c, end| {
+            const breaks = c == '-' and end > 1 and end < word.len and !std.ascii.isDigit(word[end]) and word[end] != '-';
+            if (!breaks and end < word.len) continue;
+            const size = send(objc.Size, objc.string(word[from..end]), "sizeWithAttributes:", .{attributes});
+            widest = @max(widest, @as(f32, @floatCast(@ceil(size.width))));
+            from = end;
+        }
     }
     entry.word_width = widest;
     return widest;
@@ -1265,11 +1338,12 @@ fn drawRect(view: id, _: objc.Sel, _: objc.Rect) callconv(.c) void {
     if (entry.kind != .text) return;
     const attributed = entry.attributed orelse return;
     const padding = entry.resolved.layout.padding;
+    const width: f32 = @floatCast(size.width - padding.left - padding.right - border.left - border.right);
     const area = rectOf(
         padding.left + border.left,
         padding.top + border.top,
         // Not cut off when it may not wrap.
-        if (entry.resolved.text.nowrap and !entry.resolved.text.ellipsis) 1e7 else size.width - padding.left - padding.right - border.left - border.right,
+        if (entry.resolved.text.nowrap and !entry.resolved.text.ellipsis) 1e7 else if (entry.resolved.text.ellipsis) width else wrapWidth(entry, width),
         size.height - padding.top - padding.bottom - border.top - border.bottom,
     );
     const options = uses_line_fragment_origin | (if (entry.resolved.text.ellipsis) truncates_last_line else 0);

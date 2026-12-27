@@ -23,10 +23,16 @@ pub const Visual = struct {
     font_size: ?u8 = null,
 
     /// Letter spacing in pixels (can be negative for tighter spacing)
-    letter_spacing: ?u8 = null,
+    letter_spacing: ?f32 = null,
 
     /// Line height in pixels for text content
-    line_height: ?u8 = null,
+    line_height: ?f32 = null,
+
+    /// The case text is shown in
+    text_transform: ?types.TextTransform = null,
+
+    /// Where a word too long for its line may break
+    overflow_wrap: ?types.OverflowWrap = null,
 
     /// Font weight (100-900, where 400 is normal, 700 is bold)
     font_weight: ?u16 = null,

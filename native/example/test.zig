@@ -99,7 +99,9 @@ test "typing, adding with the button and with Enter, removing" {
     const long = "A line longer than the 256 bytes an event's text used to be cut to. " ** 5;
     try ui.enter("draft", long);
     try ui.pressEnter("draft");
-    try expectText("item-text-1", long);
+    // Shown without the space at the end, as in CSS.
+    const shown = std.mem.trimEnd(u8, long, " ");
+    try expectText("item-text-1", shown);
     try snapshot("list");
     // The long text ends early to leave the button its width.
     const text = try ui.frame("item-text-1");
@@ -107,7 +109,7 @@ test "typing, adding with the button and with Enter, removing" {
     try expect(text.x + text.w <= button.x);
     try std.testing.expectEqual((try ui.frame("remove-0")).w, button.w);
     try ui.click("remove-0");
-    try expectText("item-text-0", long);
+    try expectText("item-text-0", shown);
     try expect(!ui.exists("item-1"));
 }
 

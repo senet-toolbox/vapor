@@ -566,6 +566,23 @@ pub const WhiteSpace = enum(u8) {
     unset, // Resets to inherited value or initial
 };
 
+/// The case text is shown in, whatever case it is written in.
+pub const TextTransform = enum(u8) {
+    default, // Not set: as the element around it
+    none, // As written
+    uppercase,
+    lowercase,
+    capitalize, // The first letter of each word
+};
+
+/// Where a word too long for its line may break.
+pub const OverflowWrap = enum(u8) {
+    default, // Not set: as the element around it
+    normal, // Nowhere: it sticks out
+    break_word, // Anywhere, but the element does not shrink below the word
+    anywhere, // Anywhere, and the element may be narrower than the word
+};
+
 // Enum definition for CSS list-style-type property
 pub const ListStyle = enum(u8) {
     default,

@@ -91,6 +91,22 @@ pub fn whiteSpace(self: *const Self, value: types.WhiteSpace) Self {
     return n;
 }
 
+pub fn letterSpacing(self: *const Self, px: f32) Self {
+    var n = self.*;
+    var v = n._visual orelse types.Visual{};
+    v.letter_spacing = px;
+    n._visual = v;
+    return n;
+}
+
+pub fn lineHeight(self: *const Self, px: f32) Self {
+    var n = self.*;
+    var v = n._visual orelse types.Visual{};
+    v.line_height = px;
+    n._visual = v;
+    return n;
+}
+
 pub fn style(self: *const Self, style_ptr: *const Vapor.Style) Self {
     var new_self: Self = self.*;
     new_self._style = style_ptr;

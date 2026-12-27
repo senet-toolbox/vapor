@@ -309,6 +309,30 @@ pub fn generateVisual(visual: *const Types.PackedVisual, writer: writer_t) void 
         writePropValue("white-space", .{ .tag = .white_space, .data = .{ .white_space = visual.white_space } }, writer);
     }
 
+    if (visual.has_letter_spacing) {
+        writer.write("letter-spacing:") catch {};
+        writer.writeF32(visual.letter_spacing) catch {};
+        writer.write("px;\n") catch {};
+    }
+    if (visual.has_line_height) {
+        writer.write("line-height:") catch {};
+        writer.writeF32(visual.line_height) catch {};
+        writer.write("px;\n") catch {};
+    }
+    if (visual.text_transform != .default) {
+        writer.write("text-transform:") catch {};
+        writer.write(@tagName(visual.text_transform)) catch {};
+        writer.write(";\n") catch {};
+    }
+    if (visual.overflow_wrap != .default) {
+        writer.write(switch (visual.overflow_wrap) {
+            .default => unreachable,
+            .normal => "overflow-wrap:normal;\n",
+            .break_word => "overflow-wrap:break-word;\n",
+            .anywhere => "overflow-wrap:anywhere;\n",
+        }) catch {};
+    }
+
     if (visual.has_transitions and visual.transitions.properties_ptr > 0) {
         writePropValue("transition", .{ .tag = .transition, .data = .{ .transition = visual.transitions } }, writer);
     }
@@ -497,8 +521,9 @@ pub fn generateLayout(layout_ptr: *const Types.PackedLayout, writer: *Writer) vo
     writeBound("min-width", size.min_width, writer);
     writeBound("max-width", size.max_width, writer);
     // A bound with no width beside it keeps the element from shrinking, as
-    // .minWidth and .maxWidth did when they took the width's place.
-    if (size.width.type == .none and (size.min_width.unit != .none or size.max_width.unit != .none)) {
+    // .minWidth and .maxWidth did when they took the width's place. A minimum
+    // of 0 is there to let it shrink.
+    if (size.width.type == .none and (size.min_width.isAbove0() or size.max_width.unit != .none)) {
         if (layout_ptr.flex != .default and layout_ptr.column_count == 0) {
             writer.write("flex-shrink: 0;\n") catch {};
         }
@@ -566,7 +591,7 @@ pub fn generateLayout(layout_ptr: *const Types.PackedLayout, writer: *Writer) vo
     }
     writeBound("min-height", size.min_height, writer);
     writeBound("max-height", size.max_height, writer);
-    if (size.height.type == .none and (size.min_height.unit != .none or size.max_height.unit != .none)) {
+    if (size.height.type == .none and (size.min_height.isAbove0() or size.max_height.unit != .none)) {
         if (layout_ptr.flex != .default) {
             writer.write("flex-shrink: 0;\n") catch {};
         }

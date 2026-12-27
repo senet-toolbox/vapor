@@ -538,8 +538,8 @@ What a page gets from `template.html` and the server, a window needs to be told:
 ```
 
 Covered: boxes, rows and stacks, text and headings, icons, buttons, links and
-routes, text fields with `.bind`, forms, scrolling, hover and responsive
-styles, borders, and themes; `fetch` with cookies, timers and intervals,
+routes, text fields with `.bind`, forms, scrolling, hover, responsive and
+text styles, borders, and themes; `fetch` with cookies, timers and intervals,
 `Vapor.store` and `Vapor.load` (kept in the app's preferences), the clipboard,
 `onMount` and `onDestroy`.
 

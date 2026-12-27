@@ -15,9 +15,18 @@ version and are listed with a migration note.
 - In that window, `fetch`, `timeout`, `loopInterval`, `store` and `load`, the
   clipboard, icons, responsive styles, `onMount` and `onDestroy` work as in
   the browser. `addMacApp` takes `fonts`, `icon_css` and `base_url`.
+- `.textTransform`, `.letterSpacing`, `.lineHeight` and `.overflowWrap`, for
+  what needed `.inlineStyle`, which has no effect in a Mac window.
 
 ### Fixed
 
+- The style fields `letter_spacing` and `line_height` were never written, so
+  setting them did nothing. They now take fractions of a pixel, and
+  `letter_spacing` negative values.
+- `.minWidth(.px(0))` and `.minHeight(.px(0))` came with `flex-shrink: 0`,
+  which undid them: they are there to let an element shrink.
+- `.whiteSpace` was lost on an element that also had a `.style` with visual
+  styles.
 - Outside the browser, an event's text was cut to 256 bytes, and
   `milliTimestamp`, so `throttle`, counted only the time the thread worked.
 - A second `setGlobalStyleVariables` reported its default theme as a

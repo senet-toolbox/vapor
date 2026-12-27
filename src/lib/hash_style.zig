@@ -120,6 +120,8 @@ fn hashVisual(hasher: *std.hash.XxHash32, v: *const Visual) void {
     if (v.font_size) |fs| hasher.update(std.mem.asBytes(&fs));
     if (v.letter_spacing) |ls| hasher.update(std.mem.asBytes(&ls));
     if (v.line_height) |lh| hasher.update(std.mem.asBytes(&lh));
+    if (v.text_transform) |tt| hasher.update(std.mem.asBytes(&tt));
+    if (v.overflow_wrap) |ow| hasher.update(std.mem.asBytes(&ow));
     if (v.font_weight) |fw| hasher.update(std.mem.asBytes(&fw));
     if (v.font_style) |fs| hasher.update(std.mem.asBytes(&fs));
     if (v.text_color) |tc| hashColor(hasher, &tc);

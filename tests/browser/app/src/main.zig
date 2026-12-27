@@ -233,6 +233,8 @@ fn stylesPage() void {
         Box().id("hovered").hover(.{ .opacity = 0.5 }).width(.px(40 + style_step)).end();
         Box().id("class-a").class("user-a").width(.px(30)).end();
         Box().id("class-b").class("user-b").width(.px(30)).end();
+        Text("Text styles").id("text-styles").textTransform(.uppercase).letterSpacing(0.5).lineHeight(30)
+            .overflowWrap(.anywhere).end();
         Box().id("responsive")
             .responsive(.mobile, .{ .child_gap = 4 })
             .responsive(.desktop, .{ .child_gap = 8 })

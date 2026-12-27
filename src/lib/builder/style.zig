@@ -75,6 +75,38 @@ pub fn whiteSpace(self: *const Self, value: types.WhiteSpace) Self {
     return n;
 }
 
+pub fn overflowWrap(self: *const Self, value: types.OverflowWrap) Self {
+    var n = self.*;
+    var v = n._visual orelse types.Visual{};
+    v.overflow_wrap = value;
+    n._visual = v;
+    return n;
+}
+
+pub fn textTransform(self: *const Self, value: types.TextTransform) Self {
+    var n = self.*;
+    var v = n._visual orelse types.Visual{};
+    v.text_transform = value;
+    n._visual = v;
+    return n;
+}
+
+pub fn letterSpacing(self: *const Self, px: f32) Self {
+    var n = self.*;
+    var v = n._visual orelse types.Visual{};
+    v.letter_spacing = px;
+    n._visual = v;
+    return n;
+}
+
+pub fn lineHeight(self: *const Self, px: f32) Self {
+    var n = self.*;
+    var v = n._visual orelse types.Visual{};
+    v.line_height = px;
+    n._visual = v;
+    return n;
+}
+
 pub fn inlineStyle(self: *const Self, comptime fmt: []const u8, args: anytype) Self {
     var n = self.*;
     const text = Vapor.frame.fmt(fmt, args);

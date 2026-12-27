@@ -27,14 +27,30 @@ pub const Text = struct {
     alignment: Alignment = .left,
     /// Stays on one line.
     nowrap: bool = false,
+    spaces: Spaces = .collapse,
+    /// Whether a word too long for its line breaks, rather than stick out.
+    breaks_words: bool = false,
+    /// Whether the element may be narrower than its longest word.
+    narrower_than_words: bool = false,
+    transform: Vapor.Types.TextTransform = .none,
+    letter_spacing: f32 = 0,
+    /// In pixels; null is `default_line_height` of the font size.
+    line_height: ?f32 = null,
     /// Ends in "…" when it does not fit.
     ellipsis: bool = false,
     underline: bool = false,
     strike: bool = false,
 
     pub const Alignment = enum { left, center, right };
+    /// What becomes of spaces and line breaks in the text: one space for any
+    /// number of them, the same but for line breaks, or all are kept.
+    pub const Spaces = enum { collapse, keep_lines, keep };
     /// Of the font size, as the page template sets it.
-    pub const line_height = 1.5;
+    pub const default_line_height = 1.5;
+
+    pub fn lineHeight(self: Text) f32 {
+        return self.line_height orelse self.size * default_line_height;
+    }
 };
 
 /// What is painted behind an element's children.
@@ -243,7 +259,25 @@ fn applyVisual(visual: *const Types.PackedVisual, out: *Resolved) void {
         .line_through => out.text.strike = true,
         else => {},
     }
-    if (visual.has_white_space) out.text.nowrap = visual.white_space == .nowrap or visual.white_space == .pre;
+    if (visual.has_white_space) {
+        switch (visual.white_space) {
+            .default, .inherit, .unset => {},
+            .normal, .nowrap, .initial, .revert => out.text.spaces = .collapse,
+            .pre_line => out.text.spaces = .keep_lines,
+            .pre, .pre_wrap, .break_spaces => out.text.spaces = .keep,
+        }
+        switch (visual.white_space) {
+            .default, .inherit, .unset => {},
+            else => out.text.nowrap = visual.white_space == .nowrap or visual.white_space == .pre,
+        }
+    }
+    if (visual.overflow_wrap != .default) {
+        out.text.breaks_words = visual.overflow_wrap != .normal;
+        out.text.narrower_than_words = visual.overflow_wrap == .anywhere;
+    }
+    if (visual.text_transform != .default) out.text.transform = visual.text_transform;
+    if (visual.has_letter_spacing) out.text.letter_spacing = visual.letter_spacing;
+    if (visual.has_line_height) out.text.line_height = visual.line_height;
     if (visual.ellipsis != .none) {
         out.text.ellipsis = true;
         out.text.nowrap = true;
@@ -311,8 +345,8 @@ fn applyLayout(from: *const Types.PackedLayout, parent: Parent, viewport: Viewpo
     // The style compiler writes `flex-shrink: 0` beside a size of a flex box.
     const size = from.size;
     const sized = isSet(size.width) or isSet(size.height) or
-        size.min_width.unit != .none or size.max_width.unit != .none or
-        size.min_height.unit != .none or size.max_height.unit != .none;
+        size.min_width.isAbove0() or size.max_width.unit != .none or
+        size.min_height.isAbove0() or size.max_height.unit != .none;
     if (from.flex != .default and sized) style.shrink = 0;
 
     if (from.scroll.x != .default) {

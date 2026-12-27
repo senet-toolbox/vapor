@@ -45,6 +45,11 @@ pub const Bound = packed struct {
 
     pub const Unit = enum(u2) { none, px, percent };
 
+    /// Whether it is set, and not to 0.
+    pub fn isAbove0(self: Bound) bool {
+        return self.unit != .none and self.value > 0;
+    }
+
     /// `.px(n)` or `.percent(n)` as a bound; null for any other sizing.
     pub fn from(sizing: Sizing) ?Bound {
         return switch (sizing.type) {

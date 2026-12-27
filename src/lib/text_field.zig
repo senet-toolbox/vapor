@@ -142,6 +142,16 @@ pub const TextFieldBuilder = struct {
         return StyleMethods.whiteSpace(self, value);
     }
 
+    /// Room added after each letter, in pixels; negative sets them closer.
+    pub inline fn letterSpacing(self: *const Self, px: f32) Self {
+        return StyleMethods.letterSpacing(self, px);
+    }
+
+    /// The height of a line of text, in pixels.
+    pub inline fn lineHeight(self: *const Self, px: f32) Self {
+        return StyleMethods.lineHeight(self, px);
+    }
+
     /// This function takes a const pointer to a Style Struct, and returns the body function callback
     /// This function is static, so any styles added via chaining methods will not be applied
     pub inline fn style(self: *const Self, style_ptr: *const Vapor.Style) Self {

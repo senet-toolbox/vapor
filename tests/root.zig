@@ -1342,6 +1342,20 @@ test "style compiler keeps min and max apart for vp and elastic widths" {
     try std.testing.expect(std.mem.indexOf(u8, writer.getAll(), "max-width:80.00%;") != null);
 }
 
+// `flex-shrink: 0` beside it undid what a minimum of 0 is for.
+test "a minimum width of 0 lets a flex box shrink" {
+    var buf: [1024]u8 = undefined;
+    for ([_]f32{ 0, 40 }) |min| {
+        var writer: Vapor.Writer = undefined;
+        writer.init(&buf);
+        const layout = Vapor.Types.PackedLayout{ .flex = .flex, .size = .{ .min_width = .{ .unit = .px, .value = min } } };
+        StyleCompiler.generateLayout(&layout, &writer);
+        const css = writer.getAll();
+        try std.testing.expect(std.mem.indexOf(u8, css, "min-width:") != null);
+        try std.testing.expectEqual(min > 0, std.mem.indexOf(u8, css, "flex-shrink: 0") != null);
+    }
+}
+
 test "style compiler truncates instead of running past its buffer" {
     // The overflow is reported once, as an error.
     Vapor.lib.expected_reports = 1;
@@ -1543,6 +1557,36 @@ test "each part of a border is written only when given" {
 
     const dashed = try visualCss(.{ .border = .{ .thickness = .all(2), .style = .dashed } }, &buf);
     try std.testing.expect(std.mem.indexOf(u8, dashed, "border-style: dashed") != null);
+}
+
+test "text styles are written as CSS, and only when given" {
+    var buf: [1024]u8 = undefined;
+    const contains = struct {
+        fn f(css: []const u8, part: []const u8) bool {
+            return std.mem.indexOf(u8, css, part) != null;
+        }
+    }.f;
+
+    const all = try visualCss(.{
+        .letter_spacing = 0.66,
+        .line_height = 22.5,
+        .text_transform = .uppercase,
+        .overflow_wrap = .break_word,
+    }, &buf);
+    try std.testing.expect(contains(all, "letter-spacing:0.66px;"));
+    try std.testing.expect(contains(all, "line-height:22.50px;"));
+    try std.testing.expect(contains(all, "text-transform:uppercase;"));
+    try std.testing.expect(contains(all, "overflow-wrap:break-word;"));
+
+    // Zero is a value: it undoes what the element would inherit.
+    const zero = try visualCss(.{ .letter_spacing = 0, .text_transform = .none }, &buf);
+    try std.testing.expect(contains(zero, "letter-spacing:0.00px;"));
+    try std.testing.expect(contains(zero, "text-transform:none;"));
+
+    const none = try visualCss(.{ .font_size = 12 }, &buf);
+    for ([_][]const u8{ "letter-spacing", "line-height", "text-transform", "overflow-wrap" }) |property| {
+        try std.testing.expect(!contains(none, property));
+    }
 }
 
 fn SpacingPage() void {

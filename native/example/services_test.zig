@@ -174,6 +174,66 @@ test "styles for a screen size follow the window" {
     }
 }
 
+const long_word = "a_word_without_any_place_to_break_that_is_wider_than_its_box";
+
+fn textPage() void {
+    Vapor.Stack().id("text-page").width(.px(120)).layout(.top_left).textTransform(.uppercase).children({
+        Text("  Straße \n  in   Århus ").id("upper").end();
+        Text("as WRITTEN").id("none").textTransform(.none).end();
+        Text("ÆBLE Pie").id("lower").textTransform(.lowercase).end();
+        Text("don't SHOUT, æble").id("capitalize").textTransform(.capitalize).end();
+        Text("one\ntwo  three").id("pre").textTransform(.none).whiteSpace(.pre).end();
+        Text("one\n two  three").id("pre-line").textTransform(.none).whiteSpace(.pre_line).end();
+        Text(long_word).id("sticks-out").width(.percent(100)).end();
+        Text(long_word).id("breaks").width(.percent(100)).overflowWrap(.break_word).end();
+        Text("a-word-with-places-to-break").id("hyphens").width(.percent(100)).end();
+        Vapor.Row().id("narrow").width(.px(60)).children({
+            Text(long_word).id("anywhere").overflowWrap(.anywhere).end();
+        });
+        Vapor.Row().id("wide").width(.px(60)).children({
+            Text(long_word).id("break-word").overflowWrap(.break_word).end();
+        });
+        Text("Spaced").id("plain").textTransform(.none).end();
+        Text("Spaced").id("spaced").textTransform(.none).letterSpacing(2).end();
+        Text("Tight").id("tight").lineHeight(12).end();
+        Text("Tall").id("tall").lineHeight(40).end();
+    });
+}
+
+test "text styles" {
+    try macos.start(.{ .init = struct {
+        fn f() void {
+            Vapor.init(.{});
+            Vapor.Page(.{ .route = "/" }, textPage, null);
+        }
+    }.f });
+    defer macos.stop();
+    // Spaces and line breaks become one space, and the case is inherited.
+    try expectEqualStrings("STRASSE IN ÅRHUS", try ui.text("upper"));
+    try expectEqualStrings("as WRITTEN", try ui.text("none"));
+    try expectEqualStrings("æble pie", try ui.text("lower"));
+    try expectEqualStrings("Don't SHOUT, Æble", try ui.text("capitalize"));
+    try expectEqualStrings("one\ntwo  three", try ui.text("pre"));
+    try expectEqualStrings("one\ntwo three", try ui.text("pre-line"));
+    try expectEqual(48, (try ui.frame("pre")).h);
+
+    // CSS lets a long word stick out of its box on one line unless told.
+    try expectEqual(24, (try ui.frame("sticks-out")).h);
+    const breaks = try ui.frame("breaks");
+    try expect(breaks.h > 48);
+    try expect(breaks.w <= 120);
+    try expect((try ui.frame("hyphens")).h >= 48);
+    // In a row, only `anywhere` lets the text be narrower than the word.
+    try expectEqual(60, (try ui.frame("anywhere")).w);
+    try expect((try ui.frame("break-word")).w > 300);
+
+    const plain = try ui.frame("plain");
+    const spaced = try ui.frame("spaced");
+    try std.testing.expectApproxEqAbs(plain.w + 6 * 2, spaced.w, 1);
+    try expectEqual(12, (try ui.frame("tight")).h);
+    try expectEqual(40, (try ui.frame("tall")).h);
+}
+
 test "copying" {
     try open(null);
     defer macos.stop();

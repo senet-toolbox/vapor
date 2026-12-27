@@ -159,6 +159,9 @@ fn mergeVisualFields(target: *types.Visual, source: types.Visual) void {
     if (source.font_weight != null) target.font_weight = source.font_weight;
     if (source.letter_spacing != null) target.letter_spacing = source.letter_spacing;
     if (source.line_height != null) target.line_height = source.line_height;
+    if (source.text_transform != null) target.text_transform = source.text_transform;
+    if (source.overflow_wrap != null) target.overflow_wrap = source.overflow_wrap;
+    if (source.white_space != null) target.white_space = source.white_space;
     if (source.opacity != null) target.opacity = source.opacity;
     if (source.ellipsis != null) target.ellipsis = source.ellipsis;
     if (source.shadow != null) target.shadow = source.shadow;
@@ -847,6 +850,28 @@ pub const ComponentBuilder = struct {
     /// How whitespace and line breaks in the text are handled (CSS `white-space`).
     pub inline fn whiteSpace(self: *const Self, value: types.WhiteSpace) Self {
         return StyleMethods.whiteSpace(self, value);
+    }
+
+    /// Where a word too long for its line may break. `.anywhere` keeps ids, URLs
+    /// and the like inside their box.
+    pub inline fn overflowWrap(self: *const Self, value: types.OverflowWrap) Self {
+        return StyleMethods.overflowWrap(self, value);
+    }
+
+    /// The case text is shown in: `.uppercase`, `.lowercase`, `.capitalize`, or
+    /// `.none` for as it is written.
+    pub inline fn textTransform(self: *const Self, value: types.TextTransform) Self {
+        return StyleMethods.textTransform(self, value);
+    }
+
+    /// Room added after each letter, in pixels; negative sets them closer.
+    pub inline fn letterSpacing(self: *const Self, px: f32) Self {
+        return StyleMethods.letterSpacing(self, px);
+    }
+
+    /// The height of a line of text, in pixels.
+    pub inline fn lineHeight(self: *const Self, px: f32) Self {
+        return StyleMethods.lineHeight(self, px);
     }
 
     /// Font size in pixels.
