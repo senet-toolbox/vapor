@@ -10,8 +10,8 @@ version and are listed with a migration note.
 
 - Apps can run in a Mac window without a browser (experimental): the module
   `vapor-macos` shows the same pages with AppKit views, laid out by a flexbox
-  engine in Zig. See "Running in a Mac window" in the README for what it
-  covers, and `zig build macos-example`.
+  engine in Zig. `addMacApp` in vapor's build.zig adds `zig build macos` to
+  an app. See "Running in a Mac window" in the README for what it covers.
 
 ### Fixed
 

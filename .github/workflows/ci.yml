@@ -52,6 +52,25 @@ jobs:
       - name: Build for wasm32-wasi (ReleaseSmall)
         run: zig build -Dtarget=wasm32-wasi -Doptimize=ReleaseSmall
 
+  # The AppKit host. Its tests drive real views in a window that is never
+  # shown, and join `zig build test` only on a Mac.
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.16.0
+      - name: Tests
+        run: zig build test
+      # Undefined behaviour shows up in the modes apps ship.
+      - name: AppKit tests (ReleaseSmall)
+        run: zig build macos-test -Doptimize=ReleaseSmall
+      # An app that is a package of its own, through `addMacApp`.
+      - name: Build an app as a Mac program
+        working-directory: tests/browser/app
+        run: zig build macos
+
   # The DOM end to end: builds tests/browser/app against this checkout and
   # drives it in headless Chrome (preinstalled on ubuntu-latest).
   browser:

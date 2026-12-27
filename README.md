@@ -507,24 +507,24 @@ CSS, `fetch`, timers and the hooks the runtime runs on the DOM (`onMount`,
 ## Running in a Mac window
 
 Experimental. The module `vapor-macos` shows your pages with AppKit views
-instead of the DOM; there is no browser or JavaScript in it. The app itself
-stays the same, only `main` differs:
+instead of the DOM; there is no browser or JavaScript in it. The app stays the
+same, down to its `init`. Add this to its `build.zig`:
 
 ```zig
-const macos = @import("vapor-macos");
-const app = @import("app.zig");
-
-pub fn main() !void {
-    try macos.run(.{ .title = "My app", .width = 960, .height = 640, .init = app.init });
-}
+_ = @import("vapor").addMacApp(b, .{
+    .name = "my_app",
+    .root_source_file = b.path("src/main.zig"),
+    .config = b.path("src/config.zig"),
+    .theme = b.path("src/Theme.zig"),
+    .optimize = optimize,
+});
 ```
 
-```zig
-// build.zig, for a macOS target
-exe.root_module.addImport("vapor-macos", vapor_dep.module("vapor-macos"));
-```
-
-`zig build macos-example` runs `native/example`.
+`zig build` still builds the site. `zig build macos` builds
+`zig-out/macos/my_app`, and `zig build run-macos` runs it. If the app uses
+other packages, add them to the `.app` module of what `addMacApp` returns,
+which is null when not on a Mac. `zig build macos-example` in this repository
+runs `native/example`.
 
 Covered: boxes, rows and stacks, text and headings, buttons, links and routes,
 text fields with `.bind`, forms, scrolling, hover styles, borders, and themes.

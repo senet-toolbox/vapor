@@ -39,9 +39,8 @@ pub fn build(b: *std.Build) void {
         .imports = &.{.{ .name = "vapor", .module = vapor_module }},
     });
 
-    // Runs an app in a Mac window instead of a browser (native/macos.zig):
-    //
-    //   exe.root_module.addImport("vapor-macos", vapor_dep.module("vapor-macos"));
+    // Runs an app in a Mac window instead of a browser (native/macos.zig).
+    // Apps get it through `addMacApp` below.
     if (target.result.os.tag == .macos) {
         const macos_module = b.addModule("vapor-macos", .{
             .root_source_file = b.path("native/macos.zig"),
@@ -394,6 +393,103 @@ fn addCheckStep(
     }
 
     return check_step;
+}
+
+pub const MacAppOptions = struct {
+    /// Names the executable, zig-out/macos/<name>.
+    name: []const u8,
+    /// In the title bar and the menu; `name` if null.
+    title: ?[]const u8 = null,
+    /// Of the page, in points, the first time the app opens.
+    width: u32 = 960,
+    height: u32 = 640,
+    /// Has the `pub export fn init` that a web build exports.
+    root_source_file: std.Build.LazyPath,
+    config: std.Build.LazyPath,
+    theme: std.Build.LazyPath,
+    optimize: std.builtin.OptimizeMode,
+};
+
+pub const MacApp = struct {
+    exe: *std.Build.Step.Compile,
+    /// The app's root module. Its imports are vapor, theme and config; add
+    /// the app's other packages, built for `dependency`'s target, here.
+    app: *std.Build.Module,
+    vapor: *std.Build.Module,
+    dependency: *std.Build.Dependency,
+};
+
+/// Adds the step `macos` to an app's build, which builds the app the wasm is
+/// made of as a Mac program (experimental), and `run-macos`, which runs it.
+/// Call it from the app's build.zig:
+///
+///   _ = @import("vapor").addMacApp(b, .{
+///       .name = "my_app",
+///       .root_source_file = b.path("src/main.zig"),
+///       .config = b.path("src/config.zig"),
+///       .theme = b.path("src/Theme.zig"),
+///       .optimize = optimize,
+///   });
+///
+/// On any other system the steps only say that they need a Mac, and this
+/// returns null.
+pub fn addMacApp(b: *std.Build, options: MacAppOptions) ?MacApp {
+    const build_step = b.step("macos", "Build the app as a Mac program");
+    const run_step = b.step("run-macos", "Run the app in a Mac window");
+    if (b.graph.host.result.os.tag != .macos) {
+        const needs_mac = b.addFail("building the Mac app needs a Mac");
+        build_step.dependOn(&needs_mac.step);
+        run_step.dependOn(&needs_mac.step);
+        return null;
+    }
+
+    const target = b.graph.host;
+    const optimize = options.optimize;
+    const dependency = b.dependencyFromBuildZig(@This(), .{ .target = target, .optimize = optimize });
+    const vapor = dependency.module("vapor");
+    const config = b.createModule(.{ .root_source_file = options.config, .target = target, .optimize = optimize });
+    const theme = b.createModule(.{
+        .root_source_file = options.theme,
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "vapor", .module = vapor }},
+    });
+    vapor.addImport("config", config);
+    vapor.addImport("theme", theme);
+
+    const app = b.createModule(.{
+        .root_source_file = options.root_source_file,
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "vapor", .module = vapor },
+            .{ .name = "theme", .module = theme },
+            .{ .name = "config", .module = config },
+        },
+    });
+    const window = b.addOptions();
+    window.addOption([]const u8, "title", options.title orelse options.name);
+    window.addOption(f64, "width", @floatFromInt(options.width));
+    window.addOption(f64, "height", @floatFromInt(options.height));
+    const exe = b.addExecutable(.{
+        .name = options.name,
+        .root_module = b.createModule(.{
+            .root_source_file = dependency.path("native/macos_main.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+            .imports = &.{
+                .{ .name = "app", .module = app },
+                .{ .name = "vapor-macos", .module = dependency.module("vapor-macos") },
+                .{ .name = "options", .module = window.createModule() },
+            },
+        }),
+    });
+    // Not in zig-out/bin, which a dev server and a deploy take the site from.
+    const install = b.addInstallArtifact(exe, .{ .dest_dir = .{ .override = .{ .custom = "macos" } } });
+    build_step.dependOn(&install.step);
+    run_step.dependOn(&b.addRunArtifact(exe).step);
+    return .{ .exe = exe, .app = app, .vapor = vapor, .dependency = dependency };
 }
 
 /// `zig build macos-example` runs native/example in a window; its tests join

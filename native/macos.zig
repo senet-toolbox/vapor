@@ -39,11 +39,21 @@ pub const Options = struct {
 };
 
 /// Opens the window and runs the app until it quits.
+///
+/// The window opens where it was closed. With `VAPOR_BACKGROUND` set in the
+/// environment it opens without taking the keyboard: `metal vapor run --mac`
+/// restarts the app after each save, while you type in the editor.
 pub fn run(options: Options) !void {
     try start(options);
     const app = send(id, objc.class("NSApplication"), "sharedApplication", .{});
-    send(void, host.window, "makeKeyAndOrderFront:", .{@as(?id, null)});
-    send(void, app, "activateIgnoringOtherApps:", .{objc.yes});
+    _ = send(objc.BOOL, host.window, "setFrameUsingName:", .{objc.string("main")});
+    _ = send(objc.BOOL, host.window, "setFrameAutosaveName:", .{objc.string("main")});
+    if (std.c.getenv("VAPOR_BACKGROUND") != null) {
+        send(void, host.window, "orderFront:", .{@as(?id, null)});
+    } else {
+        send(void, host.window, "makeKeyAndOrderFront:", .{@as(?id, null)});
+        send(void, app, "activateIgnoringOtherApps:", .{objc.yes});
+    }
     send(void, app, "run", .{});
 }
 
