@@ -142,4 +142,5 @@ test "the theme switches" {
 
 test {
     _ = @import("services_test.zig");
+    _ = @import("text_area_test.zig");
 }

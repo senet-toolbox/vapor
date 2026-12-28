@@ -344,10 +344,11 @@ pub fn checkVisual(visual: *const types.Visual, packet_visual: *types.PackedVisu
         packet_visual.caret = .{
             .type = caret.type,
         };
-        if (caret.color == null) return;
-        var caret_color = packet_visual.caret.color;
-        packColor(caret.color.?, &caret_color);
-        packet_visual.caret.color = caret_color;
+        if (caret.color) |color| {
+            var caret_color = packet_visual.caret.color;
+            packColor(color, &caret_color);
+            packet_visual.caret.color = caret_color;
+        }
     }
 
     if (visual.white_space) |white_space| {

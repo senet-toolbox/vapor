@@ -215,14 +215,14 @@ fn fillStruct(comptime T: type, cloned_form: *T, obj: *DynamicObject.DynamicObje
 pub fn preventDefault(evt: *Event) void {
     if (isWasi) {
         Wasm.eventPreventDefault(evt.id);
-    }
+    } else native_outcome.prevented = true;
 }
 
 /// Stops the event reaching handlers on parent elements.
 pub fn stopPropagation(evt: *Event) void {
     if (isWasi) {
         Wasm.eventStopPropagation(evt.id);
-    }
+    } else native_outcome.stopped = true;
 }
 
 /// The target's vertical scroll offset in pixels.
@@ -314,6 +314,15 @@ pub fn movementY(evt: *Event) f32 {
 /// read this instead. `Vapor.testing` sets it while it fires an event.
 pub var native_data: NativeData = .{};
 
+/// What the handlers of a natively fired event asked for. Whoever fires it
+/// clears this first.
+pub var native_outcome: struct {
+    /// `preventDefault`.
+    prevented: bool = false,
+    /// `stopPropagation`.
+    stopped: bool = false,
+} = .{};
+
 /// Event data for a natively fired event.
 pub const NativeData = struct {
     /// The target field's value (`text`, `number`, `float`).
@@ -332,18 +341,16 @@ pub const NativeData = struct {
     pub const Number = struct { name: []const u8, value: f32 };
 };
 
-var native_string_buffer: [256:0]u8 = undefined;
-
+/// A copy that lasts until the render after the event, where `.bind` copies it
+/// again. Each its own: a handler reads the key, then what was held with it.
 fn nativeString(value: []const u8) [*:0]u8 {
-    // A text field's value can be any length, and has to last until the
-    // render after the event (`.bind` copies it there).
-    if (value.len > native_string_buffer.len) {
+    if (value.len > 0) {
         if (Vapor.arena(.frame).dupeZ(u8, value)) |copy| return copy.ptr else |_| {}
     }
-    const len = @min(value.len, native_string_buffer.len);
-    @memcpy(native_string_buffer[0..len], value[0..len]);
-    native_string_buffer[len] = 0;
-    return &native_string_buffer;
+    const S = struct {
+        var empty: [0:0]u8 = .{};
+    };
+    return &S.empty;
 }
 
 /// Internal: reads the named property of event `id` from the runtime.

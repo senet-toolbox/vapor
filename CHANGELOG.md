@@ -22,6 +22,9 @@ version and are listed with a migration note.
   `stroke`, `currentColor` and theme variables. `addMacApp` takes `files`, what
   `Graphic` loads from the site in a browser. `.transform` and
   `.hover(.{ .transform = ... })` move and scale.
+- In that window, `TextArea`, with `.caret`, `rows`, `cols`, `readonly` and
+  `disabled`, undo, and key events the app can `preventDefault`. An `Element`
+  measures, scrolls, focuses, moves the cursor and sets sizes there.
 - Sizes for rows and columns that needed `.inlineStyle` too:
   `.width(.growFrom(240))` (CSS `flex: 1 1 240px`), `.growShare(2, 220)`
   (`flex: 2 1 220px`) and `.growFromContent` (`flex: 1 1 auto`), with
@@ -40,6 +43,10 @@ version and are listed with a migration note.
   `milliTimestamp`, so `throttle`, counted only the time the thread worked.
 - The class name of an element with a `.transform` was made from a byte that
   was never set, so it could differ between builds.
+- `.caret` without a colour dropped the element's `.whiteSpace`, `.resize` and
+  shadows.
+- Outside the browser, reading a second thing from an event, such as
+  `evt.shiftKey()`, changed the text `evt.key()` had returned.
 - A second `setGlobalStyleVariables` reported its default theme as a
   duplicate and wrote no variables.
 

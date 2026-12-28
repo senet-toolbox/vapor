@@ -297,13 +297,10 @@ pub fn getComponentOffsets(uuid: []const u8) ?Offsets {
 }
 
 /// The element's box relative to the viewport (`getBoundingClientRect`), or
-/// `null` outside the browser.
+/// `null` when nothing shows it.
 pub fn getComponentBounds(uuid: []const u8) ?Bounds {
-    const bounds_ptr = if (Vapor.isWasi) blk: {
-        break :blk Wasm.getBoundingClientRectWasm(uuid.ptr, uuid.len);
-    } else {
-        return null;
-    };
+    if (!Vapor.isWasi) return (Vapor.Native.elements() orelse return null).bounds(uuid);
+    const bounds_ptr = Wasm.getBoundingClientRectWasm(uuid.ptr, uuid.len);
 
     return Bounds{
         .top = bounds_ptr[0],

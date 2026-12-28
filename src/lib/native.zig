@@ -11,6 +11,8 @@ const Navigation = @import("navigation.zig");
 const Fetch = @import("fetch.zig");
 const Timers = @import("timers.zig");
 const types = @import("types.zig");
+const Element = @import("element.zig").Element;
+const Accessibility = @import("accessibility.zig");
 
 /// What vapor asks of the platform it runs on. Everything is called on the
 /// thread that renders, and the host calls back on it.
@@ -34,7 +36,52 @@ pub const Host = struct {
     load: *const fn (key: []const u8) ?[]const u8,
     /// Forget everything saved.
     clearSaved: *const fn () void,
+    elements: Elements,
 };
+
+/// What an `Element` handle, `Vapor.focus` and the like do to what is on
+/// screen. Elements go by their id; for one that is not there nothing happens.
+pub const Elements = struct {
+    /// A number the DOM has of an element, by its name there: "scrollHeight",
+    /// "clientWidth", "selectionStart", ... Null for a name it does not know.
+    number: *const fn (element: []const u8, name: []const u8) ?f32,
+    /// Sets one of those: "scrollTop", "scrollLeft".
+    setNumber: *const fn (element: []const u8, name: []const u8, value: f32) void,
+    /// The box in the window, from its top left.
+    bounds: *const fn (element: []const u8) ?Vapor.Bounds,
+    /// Give the element the sizes and offsets in `style`, whatever a render
+    /// says, until it goes.
+    resize: *const fn (element: []const u8, style: *const Element.AttributesValues) void,
+    scrollIntoView: *const fn (element: []const u8) void,
+    focus: *const fn (element: []const u8) void,
+    focused: *const fn (element: []const u8) bool,
+    /// What a text field holds; valid until the event being handled is over.
+    value: *const fn (element: []const u8) ?[]const u8,
+    /// Not typing: the field's `input` handlers are not called.
+    setValue: *const fn (element: []const u8, value: []const u8) void,
+    /// Offsets in a text are in UTF-16 units, as the DOM's.
+    select: *const fn (element: []const u8, start: usize, end: usize) void,
+    /// As if typed over `start` to `end`: it can be undone, and the field's
+    /// `input` handlers are called.
+    replaceRange: *const fn (element: []const u8, start: usize, end: usize, text: []const u8) void,
+};
+
+/// The host's `Elements`, when a host is running.
+pub fn elements() ?*const Elements {
+    return if (host) |*running| &running.elements else null;
+}
+
+/// The value given to `node` with `.attribute(name, value)`.
+pub fn attributeOf(node: *const UINode, name: []const u8) ?[]const u8 {
+    const attributes = Accessibility.attribute_map.get(Vapor.hashKey(node.uuid)) orelse return null;
+    // The last one set wins.
+    var i = attributes.len;
+    while (i > 0) {
+        i -= 1;
+        if (std.ascii.eqlIgnoreCase(attributes[i].name, name)) return attributes[i].value;
+    }
+    return null;
+}
 
 /// The running host; null in the browser, in tests and while prerendering.
 pub var host: ?Host = null;
@@ -208,7 +255,9 @@ pub fn click(node: *UINode, data: Event.NativeData) bool {
             if (Vapor.mode == .atomic) Vapor.cycle();
             handled = true;
         }
+        Event.native_outcome = .{};
         if (dispatch(current, .click, data)) handled = true;
+        if (Event.native_outcome.stopped) return handled;
         if (current.type == .Link or current.type == .RedirectLink) {
             const href = current.href orelse continue;
             const in_app = href.len > 0 and href[0] == '/';

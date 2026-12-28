@@ -939,7 +939,7 @@ pub fn toggleTheme() void {
 pub inline fn focus(element_uuid: []const u8) void {
     if (Vapor.isWasi) {
         Wasm.elementFocusWasm(element_uuid.ptr, element_uuid.len);
-    }
+    } else if (Native.elements()) |page| page.focus(element_uuid);
 }
 
 /// This function creates an focuses on the element.
@@ -952,7 +952,7 @@ pub inline fn focused(element_uuid: []const u8) bool {
     if (Vapor.isWasi) {
         return Wasm.elementFocusedWasm(element_uuid.ptr, element_uuid.len);
     }
-    return false;
+    return (Native.elements() orelse return false).focused(element_uuid);
 }
 
 const serializeArgs = utils.serializeArgs;

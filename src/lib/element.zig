@@ -9,6 +9,7 @@ const std = @import("std");
 const isWasi = Vapor.isWasi;
 const Wasm = Vapor.Wasm;
 const Event = @import("Event.zig");
+const Native = @import("native.zig");
 const utils = @import("utils.zig");
 const hashKey = utils.hashKey;
 const Style = @import("types.zig").Style;
@@ -110,6 +111,18 @@ pub const Element = struct {
         }
     }
 
+    /// A numeric DOM property. 0 outside a browser without a native host.
+    fn readNumber(self: *Element, attribute: []const u8) u32 {
+        if (!isWasi and Native.host == null) return 0;
+        const id = self._get_id() orelse {
+            Vapor.report.warn("Element: not bound to an element on the page; bind it with .ref() first", .{});
+            return 0;
+        };
+        if (isWasi) return Wasm.getAttributeWasmNumber(id.ptr, id.len, attribute.ptr, attribute.len);
+        const page = Native.elements() orelse return 0;
+        return @intFromFloat(@round(@max(0, page.number(id, attribute) orelse 0)));
+    }
+
     /// Gives `setText` its own buffer, so the text it keeps does not depend on the
     /// caller's memory.
     pub fn init(self: *Element, allocator: std.mem.Allocator) void {
@@ -119,12 +132,15 @@ pub const Element = struct {
 
     /// Scrolls the element's content to `options.top`/`options.left`.
     pub fn scrollTo(self: *Element, options: ScrollOptions) void {
-        if (!Vapor.isWasi) return;
+        if (!isWasi and Native.host == null) return;
         const id = self._get_id() orelse {
             Vapor.report.warn("Element: not bound to an element on the page; bind it with .ref() first", .{});
             return;
         };
-        Wasm.scrollToBehaviorWasm(id.ptr, id.len, options.top, options.left, options.behavior, options.block);
+        if (isWasi) return Wasm.scrollToBehaviorWasm(id.ptr, id.len, options.top, options.left, options.behavior, options.block);
+        const page = Native.elements() orelse return;
+        page.setNumber(id, "scrollTop", options.top);
+        page.setNumber(id, "scrollLeft", options.left);
     }
 
     /// Sets the element's `scrollBottom` property to `value`.
@@ -141,29 +157,17 @@ pub const Element = struct {
 
     /// Total height of the element's content, in pixels.
     pub fn scrollHeight(self: *Element) f32 {
-        if (!Vapor.isWasi) return 0;
-        const id = self._get_id() orelse {
-            Vapor.report.warn("Element: not bound to an element on the page; bind it with .ref() first", .{});
-            return 0;
-        };
-        const attribute: []const u8 = "scrollHeight";
-        return @floatFromInt(Wasm.getAttributeWasmNumber(id.ptr, id.len, attribute.ptr, attribute.len));
+        return @floatFromInt(self.readNumber("scrollHeight"));
     }
 
     /// Total width of the element's content, in pixels.
     pub fn scrollWidth(self: *Element) u32 {
-        if (!Vapor.isWasi) return 0;
-        const id = self._get_id() orelse {
-            Vapor.report.warn("Element: not bound to an element on the page; bind it with .ref() first", .{});
-            return 0;
-        };
-        const attribute: []const u8 = "scrollWidth";
-        return Wasm.getAttributeWasmNumber(id.ptr, id.len, attribute.ptr, attribute.len);
+        return self.readNumber("scrollWidth");
     }
 
     /// Scrolls the element's content to `value` pixels from the top.
     pub fn scrollToTop(self: *Element, value: f32) void {
-        if (!Vapor.isWasi) return;
+        if (!isWasi and Native.host == null) return;
         const id = self._get_id() orelse {
             Vapor.report.warn("Element: not bound to an element on the page; bind it with .ref() first", .{});
             return;
@@ -187,20 +191,19 @@ pub const Element = struct {
 
     /// How far the content is scrolled from the top, in pixels.
     pub fn scrollTop(self: *Element) f32 {
-        if (!Vapor.isWasi) return 0;
-        const attribute: []const u8 = "scrollTop";
-        self.scroll_top = @floatFromInt(self.getAttributeNumber(attribute));
+        self.scroll_top = @floatFromInt(self.readNumber("scrollTop"));
         return self.scroll_top;
     }
 
     /// Scrolls the page so the element is visible.
     pub fn scrollIntoView(self: *Element, options: ScrollIntoViewOptions) void {
-        if (!Vapor.isWasi) return;
+        if (!isWasi and Native.host == null) return;
         const id = self._get_id() orelse {
             Vapor.report.warn("Element: not bound to an element on the page; bind it with .ref() first", .{});
             return;
         };
-        Wasm.scrollIntoViewWasm(id.ptr, id.len, options.behavior, options.block);
+        if (isWasi) return Wasm.scrollIntoViewWasm(id.ptr, id.len, options.behavior, options.block);
+        if (Native.elements()) |page| page.scrollIntoView(id);
     }
 
     /// Sets the element's `offsetWidth` property.
@@ -217,23 +220,12 @@ pub const Element = struct {
 
     /// Reads a numeric DOM property, e.g. "clientHeight".
     pub fn getAttributeNumber(self: *Element, attribute: []const u8) u32 {
-        if (!Vapor.isWasi) return 0;
-        const id = self._get_id() orelse {
-            Vapor.report.warn("Element: not bound to an element on the page; bind it with .ref() first", .{});
-            return 0;
-        };
-        return Wasm.getAttributeWasmNumber(id.ptr, id.len, attribute.ptr, attribute.len);
+        return self.readNumber(attribute);
     }
 
     /// The text cursor's position in a text field.
     pub fn cursorPosition(self: *Element) u32 {
-        if (!Vapor.isWasi) return 0;
-        const id = self._get_id() orelse {
-            Vapor.report.warn("Element: not bound to an element on the page; bind it with .ref() first", .{});
-            return 0;
-        };
-        const attribute: []const u8 = "selectionStart";
-        return Wasm.getAttributeWasmNumber(id.ptr, id.len, attribute.ptr, attribute.len);
+        return self.readNumber("selectionStart");
     }
 
     /// Moves the text cursor in a text field.
@@ -244,14 +236,12 @@ pub const Element = struct {
         };
         if (isWasi) {
             Wasm.setCursorPositionWasm(id.ptr, id.len, value);
-        }
+        } else if (Native.elements()) |page| page.select(id, value, value);
     }
 
     /// The selected range in a text field.
     pub fn selection(self: *Element) ?Selection {
-        // selectionWasm hands back a mutable [*]u32, which a const array
-        // literal cannot stand in for, so the off-wasm stub returns directly.
-        if (!Vapor.isWasi) return Selection{ .start = 0, .end = 0 };
+        if (!isWasi) return Selection{ .start = self.readNumber("selectionStart"), .end = self.readNumber("selectionEnd") };
 
         const id = self._get_id() orelse {
             Vapor.report.warn("Element: not bound to an element on the page; bind it with .ref() first", .{});
@@ -266,9 +256,9 @@ pub const Element = struct {
 
     /// Replaces characters `start` to `end` of a text field's value.
     pub fn replaceRange(self: *Element, start: usize, end: usize, replacement: []const u8) void {
-        if (!Vapor.isWasi) return;
         const id = self._get_id() orelse return;
-        Wasm.replaceRangeWasm(id.ptr, id.len, start, end, replacement.ptr, replacement.len);
+        if (isWasi) return Wasm.replaceRangeWasm(id.ptr, id.len, start, end, replacement.ptr, replacement.len);
+        if (Native.elements()) |page| page.replaceRange(id, start, end, replacement);
     }
 
     /// Sets a numeric DOM property.
@@ -370,7 +360,7 @@ pub const Element = struct {
         flex_type: types.FlexType,
     };
 
-    const AttributesValues = struct {
+    pub const AttributesValues = struct {
         id: ?[]const u8 = null,
         class: ?[]const u8 = null,
         style: ?[]const u8 = null,
@@ -496,6 +486,9 @@ pub const Element = struct {
         // 2) user inline style appended last so it wins (or first if you want structured to win)
         if (self.extra_inline_style) |s| _ = try w.write(s);
 
+        if (Native.elements()) |page| {
+            if (self._get_id()) |id| page.resize(id, &attributes);
+        }
         self.mutateDomElementString("style", aw.written());
         self.style_dirty = false;
         try w.flush();
@@ -556,15 +549,22 @@ pub const Element = struct {
             Vapor.report.warn("Element: not bound to an element on the page; bind it with .ref() first", .{});
             return null;
         };
-        // const bounds_ptr = Vapor.getOffsets(id.ptr, @intCast(id.len));
-        const bounds_ptr = if (isWasi) blk: {
-            break :blk Wasm.getOffsetsWasm(id.ptr, id.len);
-        } else {
-            // Dummy implementation - return offsets with fake values
-            // Assuming offsets contain [offsetX, offsetY]
-            return null;
-        };
-
+        if (!isWasi) {
+            const page = Native.elements() orelse return null;
+            const left = page.number(id, "offsetLeft") orelse return null;
+            const top = page.number(id, "offsetTop") orelse return null;
+            const width = page.number(id, "offsetWidth") orelse return null;
+            const height = page.number(id, "offsetHeight") orelse return null;
+            return .{
+                .offset_top = top,
+                .offset_left = left,
+                .offset_right = left + width,
+                .offset_bottom = top + height,
+                .offset_width = width,
+                .offset_height = height,
+            };
+        }
+        const bounds_ptr = Wasm.getOffsetsWasm(id.ptr, id.len);
         return Offsets{
             .offset_top = bounds_ptr[0],
             .offset_left = bounds_ptr[1],
@@ -624,7 +624,7 @@ pub const Element = struct {
             Vapor.report.warn("Element: not bound to an element on the page; bind it with .ref() first", .{});
             return null;
         };
-        if (!isWasi) return null;
+        if (!isWasi) return (Native.elements() orelse return null).value(id);
         const resp = Wasm.getInputValueWasm(id.ptr, id.len);
         return std.mem.span(resp);
     }
@@ -792,10 +792,8 @@ pub const Element = struct {
 pub fn setTextFieldValue(ptr: [*]const u8, len: u32, text_ptr: [*]const u8, text_len: u32) void {
     if (isWasi) {
         return Wasm.setInputValueWasm(ptr, len, text_ptr, text_len);
-    } else {
-        // Dummy implementation - nothing to do off-wasm
-        return;
     }
+    if (Native.elements()) |page| page.setValue(ptr[0..len], text_ptr[0..text_len]);
 }
 
 /// Internal: sets a numeric DOM property by element id.
@@ -808,7 +806,7 @@ pub fn mutateDomElement(
 ) void {
     if (isWasi) {
         Wasm.mutateDomElementWasm(id_ptr, id_len, attribute, attribute_len, value);
-    }
+    } else if (Native.elements()) |page| page.setNumber(id_ptr[0..id_len], attribute[0..attribute_len], value);
 }
 
 const Translate3d = struct {

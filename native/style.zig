@@ -14,7 +14,8 @@ pub const Rgba = Types.Rgba;
 pub const UINode = lib.Native.UINode;
 
 /// How a node is shown.
-pub const Kind = enum { box, text, field, image };
+/// A `field` is one line of text to type in, an `area` any number.
+pub const Kind = enum { box, text, field, area, image };
 
 /// Where an element is shown, against where it is laid out. Its neighbours do
 /// not notice.
@@ -131,6 +132,8 @@ pub const Resolved = struct {
     /// Of an SVG.
     fill: ?Rgba = null,
     stroke: ?Rgba = null,
+    /// Of the text cursor, when not the text's.
+    caret: ?Rgba = null,
     scroll_x: bool = false,
     scroll_y: bool = false,
     z_index: i16 = 0,
@@ -157,7 +160,7 @@ pub fn isSupported(element: Types.ElementType) bool {
         .Hooks, .HooksCtx, .Bind, .Form, .FieldSet, .List, .ListItem => true,
         .Button, .CtxButton, .ButtonCycle, .SubmitButton, .Link, .RedirectLink => true,
         .Text, .TextFmt, .Heading, .Header, .Label, .Code, .Span, .Icon => true,
-        .TextField, .Spacer, .Noop, .Svg, .Graphic => true,
+        .TextField, .TextArea, .Spacer, .Noop, .Svg, .Graphic => true,
         else => false,
     };
 }
@@ -177,8 +180,10 @@ pub fn isLink(element: Types.ElementType) bool {
 pub fn resolve(node: *const UINode, parent: Parent, viewport: Viewport, hovered: bool) Resolved {
     var out: Resolved = .{
         .kind = switch (node.type) {
-            .Text, .TextFmt, .Heading, .Header, .Label, .Code, .Span, .Icon => .text,
-            .TextField, .TextArea => .field,
+            // Some of these can hold elements in place of a text.
+            .Text, .TextFmt, .Heading, .Header, .Label, .Code, .Span, .Icon => if (node.first_child != null) .box else .text,
+            .TextField => .field,
+            .TextArea => .area,
             .Svg, .Graphic => .image,
             else => .box,
         },
@@ -278,7 +283,7 @@ fn elementDefaults(node: *const UINode, parent: Parent, out: *Resolved) void {
     if (isLink(node.type)) out.box.pointer = true;
     // Inline elements are as wide as their content; a flex parent makes
     // blocks of them, and then aligns them like the rest.
-    if (!parent.is_flex and (isButton(node.type) or isLink(node.type) or node.type == .TextField)) {
+    if (!parent.is_flex and (isButton(node.type) or isLink(node.type) or node.type == .TextField or node.type == .TextArea)) {
         out.layout.align_self = .start;
     }
     // The page template gives `min-width: 0` to divs only.
@@ -294,6 +299,15 @@ fn elementDefaults(node: *const UINode, parent: Parent, out: *Resolved) void {
             out.text.weight = 700;
         },
         .Code => out.text.family = "monospace",
+        .TextArea => {
+            // Its text is as typed, whatever the text around it.
+            out.text.spaces = .keep;
+            out.text.nowrap = false;
+            out.text.breaks_words = true;
+            out.text.alignment = .left;
+            out.text.transform = .none;
+            out.text.letter_spacing = 0;
+        },
         .Noop => out.layout.hidden = true,
         else => {},
     }
@@ -327,6 +341,9 @@ fn applyVisual(visual: *const Types.PackedVisual, out: *Resolved) void {
     if (lib.Native.resolveColor(visual.text_color)) |color| out.text.color = color;
     if (lib.Native.resolveColor(visual.fill)) |color| out.fill = color;
     if (lib.Native.resolveColor(visual.stroke)) |color| out.stroke = color;
+    if (visual.caret.type != .none) {
+        if (lib.Native.resolveColor(visual.caret.color)) |color| out.caret = color;
+    }
     if (visual.font_size > 0) out.text.size = @floatFromInt(visual.font_size);
     if (visual.font_weight > 0) out.text.weight = visual.font_weight;
     if (visual.font_style != .default) out.text.italic = visual.font_style == .italic;

@@ -631,3 +631,26 @@ test "a cancelled request is not answered, nor one of a window that closed" {
     }.done);
     try expectEqual(0, answers);
 }
+
+fn codePage() void {
+    Vapor.Code("plain").id("plain").end();
+    // As the highlighters of vapor's apps make one.
+    const block: lib.ElementDecl = .{ .state_type = .static, .elem_type = .Code, .style = &.{ .id = "block" } };
+    _ = lib.LifeCycle.open(block);
+    lib.LifeCycle.configure(block);
+    Text("const").id("keyword").end();
+    lib.LifeCycle.close({});
+}
+
+test "code holds a text or elements" {
+    try macos.start(.{ .init = struct {
+        fn f() void {
+            Vapor.init(.{});
+            Vapor.Page(.{ .route = "/" }, codePage, null);
+        }
+    }.f });
+    defer macos.stop();
+    try expectEqualStrings("plain", try ui.text("plain"));
+    try expectEqualStrings("const", try ui.text("keyword"));
+    try expect((try ui.frame("block")).h >= (try ui.frame("keyword")).h);
+}

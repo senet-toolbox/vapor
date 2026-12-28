@@ -553,19 +553,25 @@ What a page gets from `template.html` and the server, a window needs to be told:
 ```
 
 Covered: boxes, rows and stacks, text and headings, icons, buttons, links and
-routes, SVG (`Svg` and `Graphic`), text fields with `.bind`, forms, scrolling,
-hover, flex sizes, responsive and text styles, borders, `.transform` that moves
-or scales, and themes; `fetch` with cookies, timers and intervals,
+routes, SVG (`Svg` and `Graphic`), text fields and `TextArea` with `.bind`,
+forms, scrolling, hover, flex sizes, responsive and text styles, borders,
+`.transform` that moves or scales, and themes; `fetch` with cookies, timers and intervals,
 `Vapor.store` and `Vapor.load` (kept in the app's preferences), the clipboard,
-`onMount` and `onDestroy`.
+`onMount` and `onDestroy`; `Vapor.focus`, and an `Element`'s sizes, scrolling,
+cursor, selection, text and `mutateAttribute`.
+
+`TextArea` tells the app of every key before it types it, so an editor's
+`preventDefault` works; a `TextField` only of Enter, Escape, Tab, Backspace and
+the up and down arrows.
 
 Not covered yet:
 
-- Elements: images, `Html`, tables, `TextArea`, video, canvas.
+- Elements: images, `Html`, tables, video, canvas.
 - Styles: anything written as CSS (`.inlineStyle`, rules for a `.class`),
   shadows, gradients, rotation, transitions, animations. An SVG is drawn still,
   and colours in it with an alpha are to be written `rgba(...)`, not `#rrggbbaa`.
-- Browser features: `document.cookie`, `Vapor.focus`, global listeners, `Event.formData`, and your own JS `extern fn`s.
+- Browser features: `document.cookie`, global listeners, `Element.listen`,
+  dragging, `Event.formData`, and your own JS `extern fn`s.
 
 Unsupported elements and inline styles are logged once when a page uses them; the rest has no effect without a message.
 

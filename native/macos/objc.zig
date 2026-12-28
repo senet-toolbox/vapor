@@ -13,6 +13,8 @@ pub const no: BOOL = if (BOOL == bool) false else 0;
 
 pub const Point = extern struct { x: f64 = 0, y: f64 = 0 };
 pub const Size = extern struct { width: f64 = 0, height: f64 = 0 };
+/// An NSRange.
+pub const Range = extern struct { location: usize = 0, length: usize = 0 };
 pub const Rect = extern struct { origin: Point = .{}, size: Size = .{} };
 
 extern "c" fn objc_msgSend() void;
@@ -61,6 +63,7 @@ pub fn send(comptime R: type, target: id, selector: [:0]const u8, args: anytype)
         4 => @as(*const fn (id, Sel, fields[0].type, fields[1].type, fields[2].type, fields[3].type) callconv(.c) R, @ptrCast(f))(target, s, args[0], args[1], args[2], args[3]),
         6 => @as(*const fn (id, Sel, fields[0].type, fields[1].type, fields[2].type, fields[3].type, fields[4].type, fields[5].type) callconv(.c) R, @ptrCast(f))(target, s, args[0], args[1], args[2], args[3], args[4], args[5]),
         9 => @as(*const fn (id, Sel, fields[0].type, fields[1].type, fields[2].type, fields[3].type, fields[4].type, fields[5].type, fields[6].type, fields[7].type, fields[8].type) callconv(.c) R, @ptrCast(f))(target, s, args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7], args[8]),
+        10 => @as(*const fn (id, Sel, fields[0].type, fields[1].type, fields[2].type, fields[3].type, fields[4].type, fields[5].type, fields[6].type, fields[7].type, fields[8].type, fields[9].type) callconv(.c) R, @ptrCast(f))(target, s, args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7], args[8], args[9]),
         else => @compileError("send: unsupported number of arguments"),
     };
 }
@@ -114,4 +117,11 @@ pub fn sendSuper(comptime R: type, target: id, superclass: [:0]const u8, selecto
     var super: Super = .{ .receiver = target, .class = class(superclass) };
     const f: *const fn (*Super, Sel) callconv(.c) R = @ptrCast(&objc_msgSendSuper);
     return f(&super, sel(selector));
+}
+
+/// The same for a method with one argument, an object.
+pub fn sendSuperWith(comptime R: type, target: id, superclass: [:0]const u8, selector: [:0]const u8, argument: ?id) R {
+    var super: Super = .{ .receiver = target, .class = class(superclass) };
+    const f: *const fn (*Super, Sel, ?id) callconv(.c) R = @ptrCast(&objc_msgSendSuper);
+    return f(&super, sel(selector), argument);
 }

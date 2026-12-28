@@ -17,7 +17,7 @@ const gpa = std.heap.c_allocator;
 pub const Options = struct {
     /// What a request for a path, such as "/api/users", is sent to.
     base_url: ?[]const u8 = null,
-    /// False in tests, which leave the clipboard alone.
+    /// False in tests, which leave the clipboard and what is saved alone.
     system_clipboard: bool = false,
 };
 
@@ -32,11 +32,19 @@ pub fn start(with: Options) void {
     options = with;
     running = true;
     started_at = uptime();
+    if (!with.system_clipboard and own_prefix.len == 0) {
+        own_prefix = std.fmt.bufPrint(&own_prefix_buffer, "vapor-test-{d}.", .{std.c.getpid()}) catch unreachable;
+        _ = atexit(clearAtExit);
+    }
     const NSPasteboard = objc.class("NSPasteboard");
+    // `pasteboardWithUniqueName` names it after the time alone, which two test
+    // runs can share.
+    var buffer: [64]u8 = undefined;
+    const name = std.fmt.bufPrint(&buffer, "vapor-{d}-{d}", .{ std.c.getpid(), @as(u64, @intFromFloat(started_at * 1e6)) }) catch unreachable;
     pasteboard = objc.retain(if (with.system_clipboard)
         send(id, NSPasteboard, "generalPasteboard", .{})
     else
-        send(id, NSPasteboard, "pasteboardWithUniqueName", .{}));
+        send(id, NSPasteboard, "pasteboardWithName:", .{objc.string(name)}));
 }
 
 pub fn stop() void {
@@ -101,7 +109,20 @@ pub fn copiedText() ?[]const u8 {
 }
 
 /// In the app's preferences, beside AppKit's own, such as the window's place.
-const saved_prefix = "vapor.";
+fn savedPrefix() []const u8 {
+    return if (options.system_clipboard) "vapor." else own_prefix;
+}
+
+/// Of a test's process: others may run at the same time, under the same name
+/// and so with the same preferences.
+var own_prefix: []const u8 = "";
+var own_prefix_buffer: [32]u8 = undefined;
+
+extern "c" fn atexit(call: *const fn () callconv(.c) void) c_int;
+
+fn clearAtExit() callconv(.c) void {
+    clearSaved();
+}
 
 fn defaults() id {
     return send(id, objc.class("NSUserDefaults"), "standardUserDefaults", .{});
@@ -109,7 +130,7 @@ fn defaults() id {
 
 /// Null, which nothing is saved under, if out of memory.
 fn savedKey(key: []const u8) ?id {
-    const name = std.mem.concat(gpa, u8, &.{ saved_prefix, key }) catch return null;
+    const name = std.mem.concat(gpa, u8, &.{ savedPrefix(), key }) catch return null;
     defer gpa.free(name);
     return objc.string(name);
 }
@@ -137,7 +158,7 @@ pub fn clearSaved() void {
     const keys = send(id, all, "allKeys", .{});
     for (0..send(usize, keys, "count", .{})) |i| {
         const key = send(id, keys, "objectAtIndex:", .{i});
-        if (std.mem.startsWith(u8, objc.utf8Of(key), saved_prefix)) send(void, defaults(), "removeObjectForKey:", .{key});
+        if (std.mem.startsWith(u8, objc.utf8Of(key), savedPrefix())) send(void, defaults(), "removeObjectForKey:", .{key});
     }
 }
 

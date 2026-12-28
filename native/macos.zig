@@ -88,14 +88,17 @@ const Entry = struct {
     view: id,
     /// An NSScrollView, or a text field.
     inner: ?id = null,
-    /// The scroll view's document, a VaporView without an entry.
+    /// The scroll view's document: a VaporView without an entry, or the
+    /// NSTextView of a text area.
     document: ?id = null,
     secure: bool = false,
 
     resolved: style.Resolved = undefined,
     box: layout.Node = .{},
     painted: ?Painted = null,
-    /// Text on screen, or the value a field was last given. Owned.
+    /// What the app set through its `Element`, over the style.
+    forced: ?Forced = null,
+    /// Text on screen, or the value the app last gave a field. Owned.
     text: []const u8 = "",
     has_text: bool = false,
     attributed: ?id = null,
@@ -107,6 +110,9 @@ const Entry = struct {
     drawn_for: ?u64 = null,
     scaled: bool = false,
     word_width: ?f32 = null,
+    /// Of a text area.
+    caret: ?Rgba = null,
+    undo: ?id = null,
 
     hovered: bool = false,
     /// The render that last had it.
@@ -119,6 +125,52 @@ const Entry = struct {
 
     fn container(self: *const Entry) id {
         return self.document orelse self.view;
+    }
+};
+
+/// Sizes and offsets an app set on an `Element`; what is null is the style's.
+const Forced = struct {
+    width: ?Size = null,
+    height: ?Size = null,
+    top: ?Size = null,
+    right: ?Size = null,
+    bottom: ?Size = null,
+    left: ?Size = null,
+    hidden: ?bool = null,
+
+    const Values = Vapor.lib.Element.AttributesValues;
+    const Size = @typeInfo(@FieldType(Values, "width")).optional.child;
+
+    fn of(from: *const Values) Forced {
+        return .{
+            .width = from.width,
+            .height = from.height,
+            .top = from.top,
+            .right = from.right,
+            .bottom = from.bottom,
+            .left = from.left,
+            .hidden = if (from.flex_type) |display| display == .hidden else null,
+        };
+    }
+
+    fn apply(self: *const Forced, to: *layout.Style, viewport: style.Viewport) void {
+        inline for (.{ "width", "height", "top", "right", "bottom", "left" }) |side| {
+            if (@field(self, side)) |size| {
+                if (length(size, viewport)) |set_to| @field(to, side) = set_to;
+            }
+        }
+        if (self.hidden) |hidden| to.hidden = hidden;
+    }
+
+    fn length(size: Size, viewport: style.Viewport) ?layout.Length {
+        return switch (size.unit) {
+            .px => .{ .px = size.value },
+            .percent => .{ .percent = size.value },
+            .em, .rem => .{ .px = size.value * 16 },
+            .vw => .{ .px = viewport.w * size.value / 100 },
+            .vh => .{ .px = viewport.h * size.value / 100 },
+            .deg, .none => null,
+        };
     }
 };
 
@@ -143,6 +195,11 @@ const Host = struct {
     /// Vapor was asked to render, and will be on the next turn of the loop.
     render_queued: std.atomic.Value(bool) = .init(false),
     pressed: ?id = null,
+    /// An `Element` changed a size, which is not on screen yet.
+    resized: bool = false,
+    showing: bool = false,
+    /// When the last key event happened that the app was told of.
+    told: f64 = 0,
     /// Setting a field's text must not count as typing.
     setting_text: bool = false,
 };
@@ -152,7 +209,7 @@ const gpa = std.heap.c_allocator;
 
 /// `run` without showing the window or waiting for events: builds the window
 /// and renders the first page in it. For tests: it starts with the app's
-/// default theme, and has a clipboard of its own.
+/// default theme, and has a clipboard and saved values of its own.
 pub fn start(options: Options) !void {
     try open(options, false);
 }
@@ -201,6 +258,7 @@ fn open(options: Options, shown: bool) !void {
         .save = services.save,
         .load = services.load,
         .clearSaved = services.clearSaved,
+        .elements = elements,
     };
     const size = contentSize();
     lib.browser_width = size.w;
@@ -290,11 +348,23 @@ fn render() !void {
         entry.*.mounted = callback;
     }
     for (mounts.items) |callback| lib.invokeHooksErasedCallback(callback);
+    // Sizes those callbacks set are shown with this render, not after it.
+    if (host.resized) try show();
+}
+
+fn showResized(_: ?*anyopaque) callconv(.c) void {
+    if (Native.host == null or !host.resized) return;
+    const pool = objc.poolPush();
+    defer objc.poolPop(pool);
+    show() catch |err| log.err("could not show the new sizes: {t}", .{err});
 }
 
 /// Lays out the tree of the last render and updates the views.
 fn show() !void {
     const root = lib.getRenderUINodeRootPtr() orelse return;
+    host.showing = true;
+    defer host.showing = false;
+    host.resized = false;
     _ = host.scratch.reset(.retain_capacity);
     const arena = host.scratch.allocator();
     host.generation +%= 1;
@@ -379,6 +449,7 @@ fn build(node: *UINode, parent: style.Parent, viewport: style.Viewport) !*Entry 
     const kind = style.resolve(node, parent, viewport, false).kind;
     const entry = try entryFor(node, kind);
     entry.resolved = style.resolve(node, parent, viewport, entry.hovered);
+    if (entry.forced) |*forced| forced.apply(&entry.resolved.layout, viewport);
     if (entry.resolved.text.family) |family| entry.resolved.text.family = try internFamily(family);
     entry.box = .{ .style = entry.resolved.layout };
     entry.destroy = node.on_callbacks[2];
@@ -391,6 +462,10 @@ fn build(node: *UINode, parent: style.Parent, viewport: style.Viewport) !*Entry 
         .field => {
             try updateField(entry);
             entry.box.measure = .{ .context = entry, .size = measureField, .minWidth = narrowestField };
+        },
+        .area => {
+            try updateArea(entry);
+            entry.box.measure = .{ .context = entry, .size = measureArea, .minWidth = narrowestField };
         },
         .image => {
             try updateImage(entry);
@@ -511,6 +586,7 @@ fn entryFor(node: *UINode, kind: style.Kind) !*Entry {
     try host.entries.put(gpa, entry.key, entry);
     try host.by_view.put(gpa, @intFromPtr(entry.view), entry);
     if (kind == .field) try makeField(entry);
+    if (kind == .area) try makeArea(entry);
     return entry;
 }
 
@@ -524,7 +600,12 @@ fn remove(entry: *Entry) void {
         send(void, inner, "removeFromSuperview", .{});
         objc.release(inner);
     }
-    if (entry.document) |document| objc.release(document);
+    if (entry.document) |document| {
+        _ = host.by_view.remove(@intFromPtr(document));
+        if (entry.kind == .area) send(void, document, "setDelegate:", .{@as(?id, null)});
+        objc.release(document);
+    }
+    if (entry.undo) |undo| objc.release(undo);
     if (entry.attributed) |attributed| objc.release(attributed);
     if (entry.image) |image| objc.release(image);
     send(void, entry.view, "removeFromSuperview", .{});
@@ -562,6 +643,7 @@ fn place(arena: std.mem.Allocator, entry: *Entry, overlays: *std.ArrayList(*Entr
     }
     paint(entry);
     if (entry.kind == .field) placeField(entry);
+    if (entry.kind == .area) placeArea(entry);
     if (entry.kind != .box) return;
     updateScrolling(entry);
 
@@ -631,6 +713,13 @@ fn paint(entry: *Entry) void {
 fn describe(entry: *Entry) void {
     const node = entry.node;
     const view = entry.view;
+    if (entry.kind == .field or entry.kind == .area) {
+        // The text view inside says what it is and holds, but not its name.
+        send(void, view, "setAccessibilityElement:", .{objc.no});
+        const control = if (entry.kind == .area) entry.document.? else entry.inner.?;
+        if (node.aria_label) |label| send(void, control, "setAccessibilityLabel:", .{objc.string(label)});
+        return;
+    }
     const role: ?[]const u8 = if (style.isButton(node.type)) "AXButton" else if (style.isLink(node.type)) "AXLink" else if (entry.kind == .text) "AXStaticText" else if (entry.kind == .image and node.aria_label != null) "AXImage" else null;
     send(void, view, "setAccessibilityElement:", .{objc.boolean(role != null)});
     if (role) |name| send(void, view, "setAccessibilityRole:", .{objc.string(name)});
@@ -1085,11 +1174,21 @@ fn updateField(entry: *Entry) !void {
     // Only a value the app changed is written, so typing is never undone by a
     // render that gives the same one again.
     const value = values.value orelse return;
-    if (entry.has_text and std.mem.eql(u8, entry.text, value)) return;
+    if (try isGiven(entry, value)) setFieldText(field, value);
+}
+
+/// Remembers `value` as what the app gave the field. False when it was
+/// already.
+fn isGiven(entry: *Entry, value: []const u8) !bool {
+    if (entry.has_text and std.mem.eql(u8, entry.text, value)) return false;
     const copy = try gpa.dupe(u8, value);
     gpa.free(entry.text);
     entry.text = copy;
     entry.has_text = true;
+    return true;
+}
+
+fn setFieldText(field: id, value: []const u8) void {
     if (std.mem.eql(u8, fieldText(field), value)) return;
     host.setting_text = true;
     defer host.setting_text = false;
@@ -1134,20 +1233,668 @@ fn placeField(entry: *Entry) void {
     });
 }
 
+// ── Text areas ──────────────────────────────────────────────────────────────
+
+fn makeArea(entry: *Entry) !void {
+    const TextView = objc.subclass("VaporTextView", "NSTextView", &.{
+        .{ .name = "keyDown:", .implementation = &areaKeyDown, .types = "v@:@" },
+        .{ .name = "keyUp:", .implementation = &areaKeyUp, .types = "v@:@" },
+        .{ .name = "flagsChanged:", .implementation = &areaFlagsChanged, .types = "v@:@" },
+        .{ .name = "performKeyEquivalent:", .implementation = &areaKeyEquivalent, .types = "B@:@" },
+        .{ .name = "textContainerOrigin", .implementation = &areaOrigin, .types = "{CGPoint=dd}@:" },
+        .{ .name = "becomeFirstResponder", .implementation = &areaFocused, .types = "B@:" },
+        .{ .name = "resignFirstResponder", .implementation = &areaLeft, .types = "B@:" },
+    });
+    const Scroll = objc.subclass("VaporTextScroll", "NSScrollView", &.{
+        .{ .name = "scrollWheel:", .implementation = &areaScrolled, .types = "v@:@" },
+    });
+    const view = send(id, send(id, TextView, "alloc", .{}), "initWithFrame:", .{rectOf(0, 0, 100, 100)});
+    // Asking for the layout manager also makes it use that one, rather than
+    // TextKit 2, which has none to measure with.
+    _ = send(?id, view, "layoutManager", .{});
+    const off = [_][:0]const u8{
+        "setRichText:",
+        "setImportsGraphics:",
+        "setDrawsBackground:",
+        "setUsesFontPanel:",
+        "setVerticallyResizable:",
+        "setHorizontallyResizable:",
+        // The text is what is typed, as in a browser.
+        "setSmartInsertDeleteEnabled:",
+        "setAutomaticQuoteSubstitutionEnabled:",
+        "setAutomaticDashSubstitutionEnabled:",
+        "setAutomaticTextReplacementEnabled:",
+        "setAutomaticSpellingCorrectionEnabled:",
+        "setAutomaticLinkDetectionEnabled:",
+        "setAutomaticDataDetectionEnabled:",
+    };
+    for (off) |setting| send(void, view, setting, .{objc.no});
+    send(void, view, "setAllowsUndo:", .{objc.yes});
+    send(void, view, "setAutoresizingMask:", .{@as(usize, 0)});
+    // Only a background: the selected letters keep their colour, and those
+    // of an editor that draws its own text over them stay clear.
+    const selected = send(id, objc.class("NSMutableDictionary"), "dictionary", .{});
+    set(selected, NSBackgroundColorAttributeName, send(id, objc.class("NSColor"), "selectedTextBackgroundColor", .{}));
+    send(void, view, "setSelectedTextAttributes:", .{selected});
+    const container = send(id, view, "textContainer", .{});
+    send(void, container, "setWidthTracksTextView:", .{objc.no});
+    send(void, container, "setHeightTracksTextView:", .{objc.no});
+    send(void, container, "setLineFragmentPadding:", .{@as(f64, 0)});
+
+    const scroll = send(id, Scroll, "new", .{});
+    send(void, scroll, "setAutomaticallyAdjustsContentInsets:", .{objc.no});
+    send(void, scroll, "setDrawsBackground:", .{objc.no});
+    send(void, scroll, "setAutohidesScrollers:", .{objc.yes});
+    send(void, scroll, "setScrollerStyle:", .{@as(isize, 1)});
+    send(void, scroll, "setDocumentView:", .{view});
+    send(void, entry.view, "addSubview:", .{scroll});
+    entry.inner = scroll;
+    entry.document = view;
+    // Its own, so that what is undone is this text and nothing else.
+    entry.undo = objc.new("NSUndoManager");
+    try host.by_view.put(gpa, @intFromPtr(view), entry);
+    send(void, view, "setDelegate:", .{host.delegate});
+}
+
+extern "c" const NSBackgroundColorAttributeName: id;
+
+fn updateArea(entry: *Entry) !void {
+    const view = entry.document.?;
+    // Not rounded, as the lines of other texts are: an editor draws its text
+    // again on lines of this height, and over many the two would part.
+    entry.resolved.text.line_height = entry.resolved.text.lineHeight();
+    const look = entry.resolved.text;
+    if (entry.attributes == null or !std.meta.eql(entry.attributes.?, look)) {
+        entry.attributes = look;
+        styleArea(entry);
+    }
+    const caret = entry.resolved.caret orelse look.color;
+    if (entry.caret == null or !std.meta.eql(entry.caret.?, caret)) {
+        entry.caret = caret;
+        send(void, view, "setInsertionPointColor:", .{nsColor(caret)});
+    }
+    const node = entry.node;
+    const checks_spelling = if (Native.attributeOf(node, "spellcheck")) |value| !std.ascii.eqlIgnoreCase(value, "false") else true;
+    if (objc.isYes(send(objc.BOOL, view, "isContinuousSpellCheckingEnabled", .{})) != checks_spelling)
+        send(void, view, "setContinuousSpellCheckingEnabled:", .{objc.boolean(checks_spelling)});
+    const disabled = Native.attributeOf(node, "disabled") != null;
+    send(void, view, "setEditable:", .{objc.boolean(!disabled and Native.attributeOf(node, "readonly") == null)});
+    send(void, view, "setSelectable:", .{objc.boolean(!disabled)});
+
+    var buffer: [128]u8 = undefined;
+    if (fieldValues(node, &buffer).value) |value| {
+        const is_first = !entry.has_text;
+        if (try isGiven(entry, value)) setAreaText(entry, value, is_first);
+    }
+    // The placeholder may have changed.
+    if (areaText(entry).len == 0) send(void, entry.view, "setNeedsDisplay:", .{objc.yes});
+}
+
+/// Gives all of the text, and what is typed next, the entry's look.
+fn styleArea(entry: *Entry) void {
+    const view = entry.document.?;
+    const attributes = attributesOf(entry.resolved.text);
+    // The line after a last line break has only this to go by.
+    send(void, view, "setDefaultParagraphStyle:", .{send(id, attributes, "objectForKey:", .{NSParagraphStyleAttributeName})});
+    const storage = send(id, view, "textStorage", .{});
+    const all: objc.Range = .{ .length = send(usize, storage, "length", .{}) };
+    send(void, storage, "setAttributes:range:", .{ attributes, all });
+    send(void, view, "setTypingAttributes:", .{attributes});
+}
+
+fn areaText(entry: *const Entry) []const u8 {
+    return objc.utf8Of(send(id, entry.document.?, "string", .{}));
+}
+
+/// Sets the text from the app. `is_first`: there is nothing to go back to.
+/// Else the change can be undone, as the typing it often answers can, and
+/// only what differs is replaced, so the cursor stays where it was.
+fn setAreaText(entry: *Entry, value: []const u8, is_first: bool) void {
+    const view = entry.document.?;
+    const old = areaText(entry);
+    if (std.mem.eql(u8, old, value)) return;
+    host.setting_text = true;
+    defer host.setting_text = false;
+    defer styleArea(entry);
+
+    const change: Change = .between(old, value);
+    const range: objc.Range = .{ .location = utf16Length(old[0..change.start]), .length = utf16Length(old[change.start..change.old_end]) };
+    const put = objc.string(value[change.start..change.new_end]);
+    if (!is_first) {
+        send(void, view, "breakUndoCoalescing", .{});
+        // False also when the area is read-only.
+        if (objc.isYes(send(objc.BOOL, view, "shouldChangeTextInRange:replacementString:", .{ range, put }))) {
+            send(void, send(id, view, "textStorage", .{}), "replaceCharactersInRange:withString:", .{ range, put });
+            send(void, view, "didChangeText", .{});
+            return;
+        }
+    }
+    send(void, view, "setString:", .{objc.string(value)});
+}
+
+/// The part in which two texts differ, on whole letters.
+const Change = struct {
+    start: usize,
+    old_end: usize,
+    new_end: usize,
+
+    fn between(old: []const u8, new: []const u8) Change {
+        const shortest = @min(old.len, new.len);
+        var from: usize = 0;
+        while (from < shortest and old[from] == new[from]) from += 1;
+        while (from > 0 and (isInside(old, from) or isInside(new, from))) from -= 1;
+        var same: usize = 0;
+        while (same < shortest - from and old[old.len - 1 - same] == new[new.len - 1 - same]) same += 1;
+        while (same > 0 and (isInside(old, old.len - same) or isInside(new, new.len - same))) same -= 1;
+        return .{ .start = from, .old_end = old.len - same, .new_end = new.len - same };
+    }
+
+    /// Whether `at` is between two bytes of one letter.
+    fn isInside(text: []const u8, at: usize) bool {
+        return at < text.len and text[at] & 0xC0 == 0x80;
+    }
+};
+
+/// How long `text` is to AppKit, and to a browser.
+fn utf16Length(text: []const u8) usize {
+    return std.unicode.calcUtf16LeLen(text) catch text.len;
+}
+
+/// How many `rows` or `cols` the page asks for.
+fn areaCount(entry: *const Entry, name: []const u8, default: f32) f32 {
+    const text = Native.attributeOf(entry.node, name) orelse return default;
+    const count = std.fmt.parseInt(u16, text, 10) catch return default;
+    return if (count == 0) default else @floatFromInt(count);
+}
+
+fn measureArea(context: *anyopaque, _: ?f32) layout.Size {
+    const entry: *Entry = @ptrCast(@alignCast(context));
+    const look = entry.resolved.text;
+    const letter = send(objc.Size, objc.string("0"), "sizeWithAttributes:", .{attributesOf(look)});
+    return .{
+        .w = @ceil(@as(f32, @floatCast(letter.width)) * areaCount(entry, "cols", 20)),
+        .h = look.lineHeight() * areaCount(entry, "rows", 2),
+    };
+}
+
+/// Its padding and border.
+fn insetOf(entry: *const Entry) layout.Edges {
+    const padding = entry.resolved.layout.padding;
+    const border = entry.resolved.layout.border;
+    return .{
+        .top = padding.top + border.top,
+        .right = padding.right + border.right,
+        .bottom = padding.bottom + border.bottom,
+        .left = padding.left + border.left,
+    };
+}
+
+/// How large the area's text is, with the padding around it.
+fn areaContent(entry: *const Entry) layout.Size {
+    const view = entry.document.?;
+    const manager = send(id, view, "layoutManager", .{});
+    const container = send(id, view, "textContainer", .{});
+    send(void, manager, "ensureLayoutForTextContainer:", .{container});
+    const used = send(objc.Rect, manager, "usedRectForTextContainer:", .{container});
+    // The empty line after a last line break.
+    const extra = send(objc.Rect, manager, "extraLineFragmentRect", .{});
+    const height = @max(used.origin.y + used.size.height, extra.origin.y + extra.size.height, entry.resolved.text.lineHeight());
+    const padding = entry.resolved.layout.padding;
+    return .{
+        .w = @as(f32, @floatCast(@ceil(used.size.width))) + padding.left + padding.right,
+        .h = @as(f32, @floatCast(@ceil(height))) + padding.top + padding.bottom,
+    };
+}
+
+/// Puts the text view inside the border. The padding scrolls with the text.
+fn placeArea(entry: *Entry) void {
+    const border = entry.resolved.layout.border;
+    const padding = entry.resolved.layout.padding;
+    const w = @max(0, entry.box.frame.w - border.left - border.right);
+    const h = @max(0, entry.box.frame.h - border.top - border.bottom);
+    const scroll = entry.inner.?;
+    const view = entry.document.?;
+    const one_line = entry.resolved.text.nowrap;
+    const room: objc.Size = .{ .width = if (one_line) 1e7 else @max(1, w - padding.left - padding.right), .height = 1e7 };
+    const container = send(id, view, "textContainer", .{});
+    if (!std.meta.eql(room, send(objc.Size, container, "containerSize", .{}))) send(void, container, "setContainerSize:", .{room});
+
+    const may_scroll = scrollsItself(entry);
+    send(void, scroll, "setHasVerticalScroller:", .{objc.boolean(may_scroll)});
+    send(void, scroll, "setHasHorizontalScroller:", .{objc.boolean(may_scroll and one_line)});
+    setFrame(scroll, .{ .x = border.left, .y = border.top, .w = w, .h = h });
+    const content = areaContent(entry);
+    setFrame(view, .{ .w = if (one_line) @max(w, content.w) else w, .h = @max(h, content.h) });
+}
+
+/// Unless the app hides what does not fit.
+fn scrollsItself(entry: *const Entry) bool {
+    return !entry.resolved.layout.clip_y or entry.resolved.scroll_y;
+}
+
+fn drawPlaceholder(entry: *const Entry) void {
+    if (areaText(entry).len > 0) return;
+    var buffer: [128]u8 = undefined;
+    const text = fieldValues(entry.node, &buffer).default orelse Native.attributeOf(entry.node, "placeholder") orelse return;
+    // Browsers draw it in the area's own colour, half as strong.
+    var faint = entry.resolved.text;
+    faint.color.a *= 0.5;
+    const inset = insetOf(entry);
+    const area = rectOf(inset.left, inset.top, @max(0, entry.box.frame.w - inset.left - inset.right), @max(0, entry.box.frame.h - inset.top - inset.bottom));
+    send(void, objc.string(text), "drawInRect:withAttributes:", .{ area, attributesOf(faint) });
+}
+
+fn areaOrigin(view: id, _: objc.Sel) callconv(.c) objc.Point {
+    const entry = entryOf(view) orelse return .{};
+    const padding = entry.resolved.layout.padding;
+    return .{ .x = padding.left, .y = padding.top };
+}
+
+/// What fits scrolls the page around it.
+fn areaScrolled(scroll: id, _: objc.Sel, event: id) callconv(.c) void {
+    if (entryOf(send(?id, scroll, "documentView", .{}))) |entry| {
+        const content = areaContent(entry);
+        const room = send(objc.Rect, scroll, "bounds", .{}).size;
+        const fits = content.h <= room.height and (content.w <= room.width or !entry.resolved.text.nowrap);
+        if (fits or !scrollsItself(entry)) {
+            if (send(?id, scroll, "nextResponder", .{})) |next| send(void, next, "scrollWheel:", .{event});
+            return;
+        }
+    }
+    objc.sendSuperWith(void, scroll, "NSScrollView", "scrollWheel:", event);
+}
+
+fn areaChanged(_: id, _: objc.Sel, notification: id) callconv(.c) void {
+    const view = send(id, notification, "object", .{});
+    const entry = entryOf(view) orelse return;
+    // Before AppKit scrolls to the cursor, which may be on a new line.
+    placeArea(entry);
+    send(void, entry.view, "setNeedsDisplay:", .{objc.yes});
+    if (host.setting_text) return;
+    _ = Native.dispatch(entry.node, .input, .{ .value = areaText(entry) });
+}
+
+fn areaUndo(_: id, _: objc.Sel, view: id) callconv(.c) ?id {
+    const entry = entryOf(view) orelse return null;
+    return entry.undo;
+}
+
+fn areaFocused(view: id, _: objc.Sel) callconv(.c) objc.BOOL {
+    const accepted = objc.sendSuper(objc.BOOL, view, "NSTextView", "becomeFirstResponder");
+    if (objc.isYes(accepted)) if (entryOf(view)) |entry| {
+        _ = Native.dispatch(entry.node, .focus, .{ .value = areaText(entry) });
+    };
+    return accepted;
+}
+
+fn areaLeft(view: id, _: objc.Sel) callconv(.c) objc.BOOL {
+    const accepted = objc.sendSuper(objc.BOOL, view, "NSTextView", "resignFirstResponder");
+    if (objc.isYes(accepted)) if (entryOf(view)) |entry| {
+        _ = Native.dispatch(entry.node, .change, .{ .value = areaText(entry) });
+        _ = Native.dispatch(entry.node, .blur, .{ .value = areaText(entry) });
+    };
+    return accepted;
+}
+
+/// Tells the app of a key before anything is done with it. False when the app
+/// takes care of it (`preventDefault`).
+fn mayPress(view: id, event: id) bool {
+    // Part of a letter still being put together, as in Japanese.
+    if (objc.isYes(send(objc.BOOL, view, "hasMarkedText", .{}))) return true;
+    // A key with Command comes as a possible menu item, then as a key.
+    const at = send(f64, event, "timestamp", .{});
+    if (at == host.told) return true;
+    host.told = at;
+    const entry = entryOf(view) orelse return true;
+    return !bubble(entry.node, .keydown, withModifiers(event, .{ .key = keyName(event), .value = areaText(entry) })).prevented;
+}
+
+fn areaKeyDown(view: id, _: objc.Sel, event: id) callconv(.c) void {
+    const composing = objc.isYes(send(objc.BOOL, view, "hasMarkedText", .{}));
+    if (!mayPress(view, event)) return;
+    const flags = send(usize, event, "modifierFlags", .{});
+    if (!composing and flags & (Modifier.command | Modifier.control | Modifier.option) == 0) {
+        const key = keyName(event);
+        // In a browser Tab goes to the next field, and Escape does nothing;
+        // AppKit would type a tab and offer to complete the word.
+        if (std.mem.eql(u8, key, "Escape")) return;
+        if (std.mem.eql(u8, key, "Tab")) {
+            const way: [:0]const u8 = if (flags & Modifier.shift != 0) "selectKeyViewPrecedingView:" else "selectKeyViewFollowingView:";
+            return send(void, host.window, way, .{view});
+        }
+    }
+    objc.sendSuperWith(void, view, "NSTextView", "keyDown:", event);
+}
+
+fn areaKeyEquivalent(view: id, _: objc.Sel, event: id) callconv(.c) objc.BOOL {
+    // Every view in the window is asked, not only the one with the cursor.
+    if (send(?id, host.window, "firstResponder", .{}) != view) return objc.no;
+    if (!mayPress(view, event)) return objc.yes;
+    return objc.sendSuperWith(objc.BOOL, view, "NSTextView", "performKeyEquivalent:", event);
+}
+
+fn areaKeyUp(view: id, _: objc.Sel, event: id) callconv(.c) void {
+    if (entryOf(view)) |entry| _ = bubble(entry.node, .keyup, withModifiers(event, .{ .key = keyName(event), .value = areaText(entry) }));
+    objc.sendSuperWith(void, view, "NSTextView", "keyUp:", event);
+}
+
+/// Shift, Command and the like, which AppKit does not send as keys.
+fn areaFlagsChanged(view: id, _: objc.Sel, event: id) callconv(.c) void {
+    defer objc.sendSuperWith(void, view, "NSTextView", "flagsChanged:", event);
+    const entry = entryOf(view) orelse return;
+    const key: struct { []const u8, usize } = switch (send(c_ushort, event, "keyCode", .{})) {
+        54, 55 => .{ "Meta", Modifier.command },
+        56, 60 => .{ "Shift", Modifier.shift },
+        58, 61 => .{ "Alt", Modifier.option },
+        59, 62 => .{ "Control", Modifier.control },
+        57 => .{ "CapsLock", Modifier.caps_lock },
+        else => return,
+    };
+    const is_down = send(usize, event, "modifierFlags", .{}) & key[1] != 0;
+    _ = bubble(entry.node, if (is_down) .keydown else .keyup, withModifiers(event, .{ .key = key[0], .value = areaText(entry) }));
+}
+
+/// The key of a key event by its name in a browser (`KeyboardEvent.key`).
+fn keyName(event: id) []const u8 {
+    const flags = send(usize, event, "modifierFlags", .{});
+    // With Command or Control the letter on the key, not a control character.
+    const plain = flags & (Modifier.command | Modifier.control) != 0;
+    const letters = objc.utf8Of(send(?id, event, if (plain) "charactersIgnoringModifiers" else "characters", .{}) orelse return "Dead");
+    if (letters.len == 0) return "Dead";
+    const length = std.unicode.utf8ByteSequenceLength(letters[0]) catch return letters;
+    if (length > letters.len) return letters;
+    return switch (std.unicode.utf8Decode(letters[0..length]) catch return letters) {
+        '\r', '\n', 0x03 => "Enter",
+        '\t', 0x19 => "Tab",
+        0x1B => "Escape",
+        0x7F, 0x08 => "Backspace",
+        0xF700 => "ArrowUp",
+        0xF701 => "ArrowDown",
+        0xF702 => "ArrowLeft",
+        0xF703 => "ArrowRight",
+        0xF728 => "Delete",
+        0xF729 => "Home",
+        0xF72B => "End",
+        0xF72C => "PageUp",
+        0xF72D => "PageDown",
+        inline 0xF704...0xF70F => |f| std.fmt.comptimePrint("F{d}", .{f - 0xF703}),
+        else => letters,
+    };
+}
+
+// ── What an `Element` asks for ──────────────────────────────────────────────
+
+const elements: Native.Elements = .{
+    .number = elementNumber,
+    .setNumber = setElementNumber,
+    .bounds = elementBounds,
+    .resize = resizeElement,
+    .scrollIntoView = scrollIntoView,
+    .focus = focusElement,
+    .focused = isElementFocused,
+    .value = elementValue,
+    .setValue = setElementValue,
+    .select = selectText,
+    .replaceRange = replaceText,
+};
+
+/// The element's entry, with the sizes set before it was asked for in place.
+fn entryNamed(element: []const u8) ?*Entry {
+    if (host.resized and !host.showing) show() catch |err| log.err("could not show the new sizes: {t}", .{err});
+    return host.entries.get(element);
+}
+
+fn elementNumber(element: []const u8, name: []const u8) ?f32 {
+    const Name = enum {
+        offsetWidth,
+        offsetHeight,
+        offsetTop,
+        offsetLeft,
+        clientWidth,
+        clientHeight,
+        clientTop,
+        clientLeft,
+        scrollWidth,
+        scrollHeight,
+        scrollTop,
+        scrollLeft,
+        selectionStart,
+        selectionEnd,
+    };
+    const wanted = std.meta.stringToEnum(Name, name) orelse return null;
+    const pool = objc.poolPush();
+    defer objc.poolPop(pool);
+    const entry = entryNamed(element) orelse return null;
+    const frame = entry.box.frame;
+    const border = entry.resolved.layout.border;
+    const client: layout.Size = .{ .w = frame.w - border.left - border.right, .h = frame.h - border.top - border.bottom };
+    switch (wanted) {
+        .offsetWidth => return frame.w,
+        .offsetHeight => return frame.h,
+        .offsetTop, .offsetLeft => {
+            const at = boundsOf(entry.view);
+            const from = offsetOrigin(entry);
+            return if (wanted == .offsetTop) at.y - from.y else at.x - from.x;
+        },
+        .clientWidth => return client.w,
+        .clientHeight => return client.h,
+        .clientTop => return border.top,
+        .clientLeft => return border.left,
+        .scrollWidth, .scrollHeight => {
+            const content: layout.Size = switch (entry.kind) {
+                .area => areaContent(entry),
+                // From the outer corner to where the content ends.
+                .box => .{ .w = entry.box.content.w - border.left, .h = entry.box.content.h - border.top },
+                else => .{},
+            };
+            // Text that wraps is never wider than its area.
+            if (entry.kind == .area and !entry.resolved.text.nowrap and wanted == .scrollWidth) return client.w;
+            return if (wanted == .scrollWidth) @max(client.w, content.w) else @max(client.h, content.h);
+        },
+        .scrollTop, .scrollLeft => {
+            if (entry.document == null) return 0;
+            const shown = send(objc.Rect, send(id, entry.inner.?, "contentView", .{}), "bounds", .{});
+            return @floatCast(if (wanted == .scrollTop) shown.origin.y else shown.origin.x);
+        },
+        .selectionStart, .selectionEnd => {
+            const range = send(objc.Range, editorOf(entry) orelse return 0, "selectedRange", .{});
+            return @floatFromInt(range.location + if (wanted == .selectionEnd) range.length else 0);
+        },
+    }
+}
+
+/// Where the offsets of `entry` count from: inside the border of the nearest
+/// element around it that has a position, or the window.
+fn offsetOrigin(entry: *const Entry) Point {
+    var target = entry.node.parent;
+    while (target) |node| : (target = node.parent) {
+        const around = host.entries.get(node.uuid) orelse continue;
+        if (around.resolved.layout.position == .static) continue;
+        const at = boundsOf(around.view);
+        const border = around.resolved.layout.border;
+        return .{ .x = at.x + border.left, .y = at.y + border.top };
+    }
+    return .{ .x = 0, .y = 0 };
+}
+
+const Point = struct { x: f32, y: f32 };
+
+/// The view's box in the window, from the top left.
+fn boundsOf(view: id) layout.Rect {
+    const at = send(objc.Rect, host.content, "convertRect:fromView:", .{ send(objc.Rect, view, "bounds", .{}), view });
+    return .{ .x = @floatCast(at.origin.x), .y = @floatCast(at.origin.y), .w = @floatCast(at.size.width), .h = @floatCast(at.size.height) };
+}
+
+fn elementBounds(element: []const u8) ?Vapor.lib.Bounds {
+    const entry = entryNamed(element) orelse return null;
+    const at = boundsOf(entry.view);
+    return .{ .top = at.y, .left = at.x, .right = at.x + at.w, .bottom = at.y + at.h, .width = at.w, .height = at.h };
+}
+
+fn setElementNumber(element: []const u8, name: []const u8, value: f32) void {
+    const down = std.mem.eql(u8, name, "scrollTop");
+    if (!down and !std.mem.eql(u8, name, "scrollLeft")) return;
+    const pool = objc.poolPush();
+    defer objc.poolPop(pool);
+    const entry = entryNamed(element) orelse return;
+    const document = entry.document orelse return;
+    const scroll = entry.inner.?;
+    const clip = send(id, scroll, "contentView", .{});
+    const shown = send(objc.Rect, clip, "bounds", .{});
+    const all = send(objc.Rect, document, "frame", .{}).size;
+    var to = shown.origin;
+    if (down) {
+        to.y = std.math.clamp(value, 0, @max(0, all.height - shown.size.height));
+    } else {
+        to.x = std.math.clamp(value, 0, @max(0, all.width - shown.size.width));
+    }
+    send(void, clip, "scrollToPoint:", .{to});
+    send(void, scroll, "reflectScrolledClipView:", .{clip});
+}
+
+fn scrollIntoView(element: []const u8) void {
+    const pool = objc.poolPush();
+    defer objc.poolPop(pool);
+    const entry = entryNamed(element) orelse return;
+    _ = send(objc.BOOL, entry.view, "scrollRectToVisible:", .{send(objc.Rect, entry.view, "bounds", .{})});
+}
+
+fn resizeElement(element: []const u8, changed: *const Forced.Values) void {
+    const entry = host.entries.get(element) orelse return;
+    if (entry.forced) |forced| if (std.meta.eql(forced, .of(changed))) return;
+    entry.forced = .of(changed);
+    if (host.resized) return;
+    host.resized = true;
+    dispatch_async_f(&_dispatch_main_q, null, showResized);
+}
+
+/// The control in which the element's text is, or the element's own view.
+fn focusTarget(entry: *const Entry) id {
+    return switch (entry.kind) {
+        .area => entry.document.?,
+        .field => entry.inner.?,
+        else => entry.view,
+    };
+}
+
+fn focusElement(element: []const u8) void {
+    const pool = objc.poolPush();
+    defer objc.poolPop(pool);
+    const entry = entryNamed(element) orelse return;
+    if (isFocused(entry)) return;
+    const target = focusTarget(entry);
+    if (!objc.isYes(send(objc.BOOL, target, "acceptsFirstResponder", .{}))) return;
+    _ = send(objc.BOOL, host.window, "makeFirstResponder:", .{target});
+}
+
+fn isFocused(entry: *const Entry) bool {
+    // The one typing in a field is its editor.
+    if (entry.kind == .field) return editorOf(entry) != null;
+    return send(?id, host.window, "firstResponder", .{}) == focusTarget(entry);
+}
+
+fn isElementFocused(element: []const u8) bool {
+    return isFocused(host.entries.get(element) orelse return false);
+}
+
+/// The NSTextView with the element's text; a field has one while typed in.
+fn editorOf(entry: *const Entry) ?id {
+    return switch (entry.kind) {
+        .area => entry.document,
+        .field => send(?id, entry.inner.?, "currentEditor", .{}),
+        else => null,
+    };
+}
+
+/// What is in the text field or area.
+fn typedText(entry: *const Entry) ?[]const u8 {
+    return switch (entry.kind) {
+        .area => areaText(entry),
+        .field => fieldText(entry.inner.?),
+        else => null,
+    };
+}
+
+fn elementValue(element: []const u8) ?[]const u8 {
+    return typedText(host.entries.get(element) orelse return null);
+}
+
+fn setElementValue(element: []const u8, value: []const u8) void {
+    const pool = objc.poolPush();
+    defer objc.poolPop(pool);
+    const entry = host.entries.get(element) orelse return;
+    switch (entry.kind) {
+        .area => setAreaText(entry, value, false),
+        .field => setFieldText(entry.inner.?, value),
+        else => {},
+    }
+}
+
+/// `first` to `end` within the text, which AppKit insists on.
+fn rangeIn(editor: id, first: usize, end: usize) objc.Range {
+    const length = send(usize, send(id, editor, "string", .{}), "length", .{});
+    const from = @min(first, length);
+    return .{ .location = from, .length = @max(from, @min(end, length)) - from };
+}
+
+fn selectText(element: []const u8, first: usize, end: usize) void {
+    const pool = objc.poolPush();
+    defer objc.poolPop(pool);
+    const editor = editorOf(host.entries.get(element) orelse return) orelse return;
+    const range = rangeIn(editor, first, end);
+    send(void, editor, "setSelectedRange:", .{range});
+    send(void, editor, "scrollRangeToVisible:", .{range});
+}
+
+fn replaceText(element: []const u8, first: usize, end: usize, text: []const u8) void {
+    const pool = objc.poolPush();
+    defer objc.poolPop(pool);
+    focusElement(element);
+    const editor = editorOf(host.entries.get(element) orelse return) orelse return;
+    send(void, editor, "insertText:replacementRange:", .{ objc.string(text), rangeIn(editor, first, end) });
+}
+
 // ── Events ──────────────────────────────────────────────────────────────────
 
 const EventType = Vapor.Types.EventType;
 const EventData = lib.Event.NativeData;
 
 fn entryOf(view: ?id) ?*Entry {
+    // Views go when the autorelease pool is emptied, which may be after `stop`.
+    if (Native.host == null) return null;
     return host.by_view.get(@intFromPtr(view orelse return null));
 }
 
-/// Sends an event to the element and then its ancestors.
-fn bubble(node: *UINode, event_type: EventType, data: EventData) void {
+/// Sends an event to the element and then its ancestors. Returns what they
+/// asked for.
+fn bubble(node: *UINode, event_type: EventType, data: EventData) @TypeOf(lib.Event.native_outcome) {
+    lib.Event.native_outcome = .{};
     var target: ?*UINode = node;
-    while (target) |current| : (target = current.parent) _ = Native.dispatch(current, event_type, data);
+    while (target) |current| : (target = current.parent) {
+        _ = Native.dispatch(current, event_type, data);
+        if (lib.Event.native_outcome.stopped) break;
+    }
+    return lib.Event.native_outcome;
 }
+
+/// `data` with the modifier keys held during `event`.
+fn withModifiers(event: id, data: EventData) EventData {
+    const flags = send(usize, event, "modifierFlags", .{});
+    var out = data;
+    out.shift = flags & Modifier.shift != 0;
+    out.ctrl = flags & Modifier.control != 0;
+    out.alt = flags & Modifier.option != 0;
+    out.meta = flags & Modifier.command != 0;
+    return out;
+}
+
+const Modifier = struct {
+    const caps_lock: usize = 1 << 16;
+    const shift: usize = 1 << 17;
+    const control: usize = 1 << 18;
+    const option: usize = 1 << 19;
+    const command: usize = 1 << 20;
+};
 
 const MouseData = struct {
     numbers: [2]EventData.Number,
@@ -1162,14 +1909,7 @@ const MouseData = struct {
     }
 
     fn data(self: *const MouseData, event: id) EventData {
-        const flags = send(usize, event, "modifierFlags", .{});
-        return .{
-            .numbers = &self.numbers,
-            .shift = flags & (1 << 17) != 0,
-            .ctrl = flags & (1 << 18) != 0,
-            .alt = flags & (1 << 19) != 0,
-            .meta = flags & (1 << 20) != 0,
-        };
+        return withModifiers(event, .{ .numbers = &self.numbers });
     }
 };
 
@@ -1179,8 +1919,8 @@ fn mouseDown(view: id, _: objc.Sel, event: id) callconv(.c) void {
     const entry = entryOf(view) orelse return;
     host.pressed = view;
     const mouse: MouseData = .read(event);
-    bubble(entry.node, .mousedown, mouse.data(event));
-    bubble(entry.node, .pointerdown, mouse.data(event));
+    _ = bubble(entry.node, .mousedown, mouse.data(event));
+    _ = bubble(entry.node, .pointerdown, mouse.data(event));
 }
 
 fn mouseUp(view: id, _: objc.Sel, event: id) callconv(.c) void {
@@ -1188,15 +1928,15 @@ fn mouseUp(view: id, _: objc.Sel, event: id) callconv(.c) void {
     host.pressed = null;
     const entry = entryOf(view) orelse return;
     const mouse: MouseData = .read(event);
-    bubble(entry.node, .mouseup, mouse.data(event));
-    bubble(entry.node, .pointerup, mouse.data(event));
+    _ = bubble(entry.node, .mouseup, mouse.data(event));
+    _ = bubble(entry.node, .pointerup, mouse.data(event));
     if (pressed != view) return;
 
     const at = send(objc.Point, view, "convertPoint:fromView:", .{ send(objc.Point, event, "locationInWindow", .{}), @as(?id, null) });
     const size = send(objc.Rect, view, "bounds", .{}).size;
     if (at.x < 0 or at.y < 0 or at.x > size.width or at.y > size.height) return;
     _ = Native.click(entry.node, mouse.data(event));
-    if (send(isize, event, "clickCount", .{}) == 2) bubble(entry.node, .dblclick, mouse.data(event));
+    if (send(isize, event, "clickCount", .{}) == 2) _ = bubble(entry.node, .dblclick, mouse.data(event));
 }
 
 fn mouseEntered(view: id, _: objc.Sel, event: id) callconv(.c) void {
@@ -1336,6 +2076,8 @@ fn makeDelegateClass() objc.Class {
     return objc.subclass("VaporDelegate", "NSObject", &.{
         .{ .name = "applicationShouldTerminateAfterLastWindowClosed:", .implementation = &quitsWithWindow, .types = "B@:@" },
         .{ .name = "windowDidResize:", .implementation = &windowResized, .types = "v@:@" },
+        .{ .name = "textDidChange:", .implementation = &areaChanged, .types = "v@:@" },
+        .{ .name = "undoManagerForTextView:", .implementation = &areaUndo, .types = "@@:@" },
         .{ .name = "controlTextDidChange:", .implementation = &textChanged, .types = "v@:@" },
         .{ .name = "controlTextDidEndEditing:", .implementation = &textEnded, .types = "v@:@" },
         .{ .name = "control:textView:doCommandBySelector:", .implementation = &textCommand, .types = "B@:@@:" },
@@ -1357,12 +2099,6 @@ fn textChanged(_: id, _: objc.Sel, notification: id) callconv(.c) void {
     const field = send(id, notification, "object", .{});
     const entry = entryOf(field) orelse return;
     const value = fieldText(field);
-    // What was typed counts as given: only a different value replaces it.
-    if (entry.has_text) {
-        const copy = gpa.dupe(u8, value) catch return;
-        gpa.free(entry.text);
-        entry.text = copy;
-    }
     _ = Native.dispatch(entry.node, .input, .{ .value = value });
 }
 
@@ -1388,7 +2124,7 @@ fn textCommand(_: id, _: objc.Sel, field: id, _: id, command: objc.Sel) callconv
     for (keys) |key| {
         if (objc.sel(key[0]) != command) continue;
         const node = entry.node;
-        bubble(node, .keydown, .{ .key = key[1], .value = fieldText(field) });
+        if (bubble(node, .keydown, .{ .key = key[1], .value = fieldText(field) }).prevented) return objc.yes;
         if (!std.mem.eql(u8, key[1], "Enter")) return objc.no;
         submit(node);
         return objc.yes;
@@ -1523,6 +2259,7 @@ fn drawRect(view: id, _: objc.Sel, _: objc.Rect) callconv(.c) void {
             .h = @as(f32, @floatCast(size.height)) - top - padding.bottom - border.bottom,
         });
     }
+    if (entry.kind == .area) return drawPlaceholder(entry);
     if (entry.kind != .text) return;
     const attributed = entry.attributed orelse return;
     const padding = entry.resolved.layout.padding;
@@ -1589,7 +2326,7 @@ pub const testing = struct {
         const pool = objc.poolPush();
         defer objc.poolPop(pool);
         var turns: usize = 0;
-        while (host.render_queued.load(.acquire)) : (turns += 1) {
+        while (host.render_queued.load(.acquire) or host.resized) : (turns += 1) {
             if (turns == 100) return error.NeverSettles;
             _ = CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.02, 1);
         }
@@ -1635,23 +2372,20 @@ pub const testing = struct {
     pub fn frame(element: []const u8) !layout.Rect {
         const pool = objc.poolPush();
         defer objc.poolPop(pool);
-        const entry = try find(element);
-        const bounds = send(objc.Rect, entry.view, "bounds", .{});
-        const at = send(objc.Rect, host.content, "convertRect:fromView:", .{ bounds, entry.view });
-        return .{ .x = @floatCast(at.origin.x), .y = @floatCast(at.origin.y), .w = @floatCast(at.size.width), .h = @floatCast(at.size.height) };
+        return boundsOf((try find(element)).view);
     }
 
     /// The text on screen in a text element, or typed in a field. Valid until
     /// the next event.
     pub fn text(element: []const u8) ![]const u8 {
         const entry = try find(element);
-        if (entry.kind != .field) return entry.text;
+        if (entry.kind != .field and entry.kind != .area) return entry.text;
         const pool = objc.poolPush();
         defer objc.poolPop(pool);
         const S = struct {
-            var buffer: [1024]u8 = undefined;
+            var buffer: [4096]u8 = undefined;
         };
-        return std.fmt.bufPrint(&S.buffer, "{s}", .{fieldText(entry.inner.?)});
+        return std.fmt.bufPrint(&S.buffer, "{s}", .{typedText(entry).?});
     }
 
     /// Presses and releases the mouse in the middle of the element. What is
@@ -1694,6 +2428,55 @@ pub const testing = struct {
         const entry = try find(element);
         const editor = send(?id, entry.inner orelse return error.NotATextField, "currentEditor", .{}) orelse return error.NotEditing;
         send(void, editor, "doCommandBySelector:", .{objc.sel("insertNewline:")});
+        try settle();
+    }
+
+    /// Puts the cursor in the text field or area.
+    pub fn focus(element: []const u8) !void {
+        _ = try find(element);
+        focusElement(element);
+        try settle();
+    }
+
+    pub const Held = struct { shift: bool = false, control: bool = false, option: bool = false, command: bool = false };
+
+    /// Presses and releases a key in the text area with the cursor: the
+    /// letter it types, or its code in AppKit, such as "\u{F700}" for up.
+    pub fn press(key: []const u8, held: Held) !void {
+        const pool = objc.poolPush();
+        defer objc.poolPop(pool);
+        const S = struct {
+            var at: f64 = 1;
+        };
+        S.at += 1;
+        const view = send(?id, host.window, "firstResponder", .{}) orelse return error.NothingFocused;
+        var flags: usize = 0;
+        if (held.shift) flags |= Modifier.shift;
+        if (held.control) flags |= Modifier.control;
+        if (held.option) flags |= Modifier.option;
+        if (held.command) flags |= Modifier.command;
+        const down: usize = 10;
+        const up: usize = 11;
+        for ([_]usize{ down, up }) |event_type| {
+            const event = send(id, objc.class("NSEvent"), "keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:", .{
+                event_type,       objc.Point{},     flags,   S.at,             send(isize, host.window, "windowNumber", .{}), @as(?id, null),
+                objc.string(key), objc.string(key), objc.no, @as(c_ushort, 0),
+            });
+            if (event_type == up) {
+                send(void, view, "keyUp:", .{event});
+            } else if (!held.command or !objc.isYes(send(objc.BOOL, host.window, "performKeyEquivalent:", .{event}))) {
+                send(void, view, "keyDown:", .{event});
+            }
+        }
+        try settle();
+    }
+
+    /// Edit > Undo.
+    pub fn undo() !void {
+        const pool = objc.poolPush();
+        defer objc.poolPop(pool);
+        const view = send(?id, host.window, "firstResponder", .{}) orelse return error.NothingFocused;
+        send(void, send(id, view, "undoManager", .{}), "undo", .{});
         try settle();
     }
 
