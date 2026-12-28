@@ -414,6 +414,9 @@ pub const MacAppOptions = struct {
     /// Font files (TTF, OTF, WOFF or WOFF2) to build into the app, for
     /// `.fontFamily` and icons.
     fonts: []const std.Build.LazyPath = &.{},
+    /// The `font-family` of the body in the app's template.html, such as
+    /// "Barlow, sans-serif": for texts that name none. Null is the system font.
+    font_family: ?[]const u8 = null,
     /// The stylesheet of the app's icon font, e.g. bootstrap-icons.css. The
     /// font itself goes in `fonts`.
     icon_css: ?std.Build.LazyPath = null,
@@ -531,6 +534,7 @@ pub fn addMacApp(b: *std.Build, options: MacAppOptions) ?MacApp {
     window.addOption(f64, "width", @floatFromInt(options.width));
     window.addOption(f64, "height", @floatFromInt(options.height));
     window.addOption(?[]const u8, "base_url", options.base_url);
+    window.addOption(?[]const u8, "font_family", options.font_family);
 
     var source: std.ArrayList(u8) = .empty;
     for (options.fonts, 0..) |_, i| source.appendSlice(b.allocator, b.fmt("    @embedFile(\"font{d}\"),\n", .{i})) catch @panic("OOM");

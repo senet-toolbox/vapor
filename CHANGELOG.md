@@ -33,6 +33,9 @@ version and are listed with a migration note.
 - In that window, `.shadow`, `.layer` (dots, grids, lines and gradients) and
   dashed borders are drawn, `.layout` places an icon in its box, and texts have
   the size the page template's `font-size-adjust` gives them.
+- In that window, a text gets the font a browser would pick for its weight,
+  variable fonts included, and `addMacApp` takes `font_family`, the body's.
+  A family that is not there is logged once.
 - Sizes for rows and columns that needed `.inlineStyle` too:
   `.width(.growFrom(240))` (CSS `flex: 1 1 240px`), `.growShare(2, 220)`
   (`flex: 2 1 220px`) and `.growFromContent` (`flex: 1 1 auto`), with

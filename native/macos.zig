@@ -21,6 +21,7 @@ const style = @import("style.zig");
 const objc = @import("macos/objc.zig");
 const services = @import("macos/services.zig");
 const Icons = @import("icons.zig").Icons;
+const fonts = @import("macos/fonts.zig");
 const painting = @import("macos/paint.zig");
 const rectOf = painting.rectOf;
 const nsColor = painting.nsColor;
@@ -48,6 +49,8 @@ pub const Options = struct {
     base_url: ?[]const u8 = null,
     /// Font files (TTF, OTF, WOFF or WOFF2), for `.fontFamily` and icons.
     fonts: []const []const u8 = &.{},
+    /// The `font-family` of texts that name none; null is the system font.
+    font_family: ?[]const u8 = null,
     /// The stylesheet of the icon font that `Icon` names classes of. The font
     /// itself goes in `fonts`.
     icon_css: ?[]const u8 = null,
@@ -200,6 +203,7 @@ const Host = struct {
     /// Destroy hooks of the elements that went in this render.
     destroyed: std.ArrayList(u32) = .empty,
     icons: Icons = .{},
+    font_family: ?[]const u8,
     files: []const File,
     icon_arena: std.heap.ArenaAllocator,
     scratch: std.heap.ArenaAllocator,
@@ -254,6 +258,7 @@ fn open(options: Options, shown: bool) !void {
         .content = content,
         .history = .init(),
         .files = options.files,
+        .font_family = options.font_family,
         .icon_arena = .init(std.heap.page_allocator),
         .scratch = .init(std.heap.page_allocator),
     };
@@ -296,6 +301,7 @@ pub fn stop() void {
     objc.release(host.window);
     host.entries.deinit(gpa);
     host.by_view.deinit(gpa);
+    fonts.reset(gpa);
     var families = host.families.keyIterator();
     while (families.next()) |name| gpa.free(name.*);
     host.families.deinit(gpa);
@@ -390,7 +396,7 @@ fn show() !void {
     const appearance = if (isDark(colors.background)) "NSAppearanceNameDarkAqua" else "NSAppearanceNameAqua";
     send(void, host.window, "setAppearance:", .{send(?id, objc.class("NSAppearance"), "appearanceNamed:", .{objc.string(appearance)})});
 
-    const page = try build(root, .{ .text = .{ .color = colors.text } }, viewport);
+    const page = try build(root, .{ .text = .{ .color = colors.text, .family = host.font_family } }, viewport);
     // The page itself scrolls, as a document does.
     page.box.style = .{ .clip_y = true };
     page.resolved.scroll_y = true;
@@ -1026,11 +1032,8 @@ fn familyFont(text: style.Text) id {
                 break;
             }
             if (isSystemFamily(name)) break;
-            const manager = send(id, objc.class("NSFontManager"), "sharedFontManager", .{});
-            const italic_trait: usize = if (text.italic) 1 else 0;
-            font = send(?id, manager, "fontWithFamily:traits:weight:size:", .{ objc.string(name), italic_trait, managerWeight(text.weight), size });
-            if (font != null) return font.?;
-        }
+            if (fonts.find(gpa, name, text.weight, text.italic, size)) |own| return own;
+        } else reportOnce(list, "no font for \"{s}\" on this Mac: put its files in .fonts", .{list});
     }
     const upright = font orelse send(id, NSFont, "systemFontOfSize:weight:", .{ size, weight });
     if (!text.italic) return upright;
@@ -1047,12 +1050,6 @@ fn isSystemFamily(name: []const u8) bool {
 /// NSFontWeight values by hundreds, 100 to 900.
 fn systemWeight(weight: u16) f64 {
     const weights = [_]f64{ -0.8, -0.6, -0.4, 0, 0.23, 0.3, 0.4, 0.56, 0.62 };
-    return weights[std.math.clamp(weight / 100, 1, 9) - 1];
-}
-
-/// NSFontManager's scale, 0 to 15, by hundreds.
-fn managerWeight(weight: u16) isize {
-    const weights = [_]isize{ 2, 3, 4, 5, 6, 8, 9, 10, 12 };
     return weights[std.math.clamp(weight / 100, 1, 9) - 1];
 }
 
@@ -2496,6 +2493,12 @@ pub const testing = struct {
         const pool = objc.poolPush();
         defer objc.poolPop(pool);
         return boundsOf((try find(element)).view);
+    }
+
+    /// The font an element's text is drawn in.
+    pub fn fontName(element: []const u8) ![]const u8 {
+        const entry = try find(element);
+        return objc.utf8Of(send(id, fontOf(entry.resolved.text), "fontName", .{}));
     }
 
     /// The text on screen in a text element, or typed in a field. Valid until

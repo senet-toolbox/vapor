@@ -36,6 +36,7 @@ pub fn main() !void {
         .init = init,
         .base_url = options.base_url,
         .fonts = &assets.fonts,
+        .font_family = options.font_family,
         .icon_css = assets.icon_css,
         .files = &files,
         .themeRestored = themeRestored,

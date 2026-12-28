@@ -543,7 +543,11 @@ What a page gets from `template.html` and the server, a window needs to be told:
 
 ```zig
     // Fonts for `.fontFamily` and icons: TTF, OTF, WOFF or WOFF2.
-    .fonts = &.{b.path("assets/fonts/bootstrap-icons.woff2")},
+    // A site can take them from Google Fonts; a window needs the files, one for
+    // each weight the app uses, or a variable font.
+    .fonts = &.{ b.path("assets/fonts/bootstrap-icons.woff2"), b.path("assets/fonts/Inter.ttf") },
+    // The `font-family` of the body, for texts without a `.fontFamily`.
+    .font_family = "Inter, sans-serif",
     // The icon font's stylesheet, which says what letter "bi bi-house" is.
     .icon_css = b.path("assets/css/bootstrap-icons.css"),
     // What `Graphic(.{ .src = "/assets/logo.svg" })` shows.

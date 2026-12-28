@@ -437,6 +437,42 @@ test "text styles" {
     try expectEqualStrings("ONE TWO THREE FOUR FIVE SIX SEVEN EIGHT NINE TEN ELEVEN TWELVE", try ui.text("two-lines"));
 }
 
+fn fontPage() void {
+    Vapor.Stack().layout(.top_left).children({
+        Text("body").id("body").end();
+        const weights = [_]u16{ 100, 300, 400, 600, 700 };
+        for (weights) |weight| Text("static").id(Vapor.fmtln("static-{d}", .{weight})).font(16, weight, null).fontFamily("Helvetica Neue").end();
+        for (weights) |weight| Text("a variable font").id(Vapor.fmtln("variable-{d}", .{weight})).font(16, weight, null).fontFamily("Not Here, STIX Two Text").end();
+        Text("slanted").id("slanted").font(16, 300, null).fontFamily("Helvetica Neue").fontStyle(.italic).end();
+        Text("mono").id("mono").fontFamily("monospace").end();
+    });
+}
+
+test "fonts by the weights of CSS" {
+    try macos.start(.{ .font_family = "Avenir Next, sans-serif", .init = struct {
+        fn f() void {
+            Vapor.init(.{});
+            Vapor.Page(.{ .route = "/" }, fontPage, null);
+        }
+    }.f });
+    defer macos.stop();
+    try expectEqualStrings("AvenirNext-Regular", try ui.fontName("body"));
+    try expectEqualStrings("HelveticaNeue-UltraLight", try ui.fontName("static-100"));
+    try expectEqualStrings("HelveticaNeue-Light", try ui.fontName("static-300"));
+    try expectEqualStrings("HelveticaNeue", try ui.fontName("static-400"));
+    // It has no 600, and not the condensed one.
+    try expectEqualStrings("HelveticaNeue-Bold", try ui.fontName("static-600"));
+    try expectEqualStrings("HelveticaNeue-LightItalic", try ui.fontName("slanted"));
+    try expect(std.mem.indexOf(u8, try ui.fontName("mono"), "Mono") != null);
+
+    // One file with the weights 400 to 700.
+    if (!std.mem.startsWith(u8, try ui.fontName("variable-400"), "STIX")) return error.SkipZigTest;
+    const regular = (try ui.frame("variable-400")).w;
+    try expectEqual(regular, (try ui.frame("variable-100")).w);
+    try expect((try ui.frame("variable-600")).w > regular);
+    try expect((try ui.frame("variable-700")).w > (try ui.frame("variable-600")).w);
+}
+
 test "copying" {
     try open(null);
     defer macos.stop();
