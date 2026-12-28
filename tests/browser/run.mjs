@@ -1053,6 +1053,18 @@ const tests = {
     await p.evaluate(`document.getElementById("quantity").value = ""`);
     await p.type("quantity", "7");
     await p.waitForText("order", "7 at 4.75");
+    // 0 is a value: it was read as none.
+    const field = (id, what) => p.evaluate(`document.getElementById("${id}").${what}`);
+    assertEqual(await field("stock", "value"), "0", "a field bound to 0");
+    assertEqual(await field("stock", "min"), "0", "a least value of 0");
+    assertEqual(await field("no-value", "value"), "", "a field without a value");
+    await p.evaluate(`document.getElementById("stock").select()`);
+    await p.type("stock", "12");
+    await p.waitForText("stock-left", "12 left");
+    assertEqual(await field("stock", "value"), "12", "what was typed over the 0");
+    for (let i = 0; i < 2; i++) await p.press("Backspace", "Backspace", 8);
+    await p.waitForText("stock-left", "0 left");
+    assertEqual(await field("stock", "value"), "", "a field emptied while typing stays empty");
   },
 
   async "OAuth state is random, and a callback needs a sign-in this browser started"(p) {

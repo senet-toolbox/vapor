@@ -51,6 +51,8 @@ version and are listed with a migration note.
 
 ### Fixed
 
+- A number field bound to 0 was shown empty, and a least or greatest value of 0
+  was ignored: the JS runtime took an optional holding 0 for none.
 - The style fields `letter_spacing` and `line_height` were never written, so
   setting them did nothing. They now take fractions of a pixel, and
   `letter_spacing` negative values.

@@ -205,17 +205,17 @@ export class DynamicStructReader {
       offset: view.getUint32(8, true),
       typeId: view.getUint8(12),
       size: view.getUint32(16, true),
-      canBeNull: view.getUint32(20, true),
+      // One byte: what follows a bool is padding, with any value.
+      canBeNull: view.getUint8(20) !== 0,
     };
   }
 
   readField(ptr, typeId, size, canBeNull) {
     const view = new DataView(this.memory.buffer, ptr);
 
-    if (canBeNull) {
-      const isNull = view.getUint32(0, true);
-      if (isNull === 0) return null;
-    }
+    // An optional is its value, then a byte that says whether there is one.
+    // The value may be 0, and is undefined when there is none.
+    if (canBeNull && view.getUint8(size) === 0) return null;
 
     switch (typeId) {
       case 1: // unsigned int

@@ -584,12 +584,16 @@ fn input() void {
 
 var quantity: i32 = 3;
 var price: f32 = 2.5;
+var stock: i32 = 0;
 
 fn numbers() void {
     Box().id("numbers-page").children({
         TextField(.int).id("quantity").bind(&quantity).end();
         TextField(.float).id("price").bind(&price).end();
         TextFmt("{d} at {d}", .{ quantity, price }).id("order").end();
+        TextField(.int).id("stock").config(.{ .min = 0 }).bind(&stock).end();
+        TextFmt("{d} left", .{stock}).id("stock-left").end();
+        TextField(.int).id("no-value").end();
     });
 }
 

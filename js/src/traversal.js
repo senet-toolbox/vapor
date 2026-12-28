@@ -223,8 +223,16 @@ export function updateElement(element, uinode, force = false) {
           fieldCount,
           "getTextFieldDescriptor",
         );
-        element.value =
-          fieldStruct.value !== null ? String(fieldStruct.value) : "";
+        // While someone types a number, "" and "4." already stand for the 0 and
+        // the 4 they are bound to: writing those back would change the text.
+        const typing =
+          element.type === "number" &&
+          element === document.activeElement &&
+          Number(element.value) === (fieldStruct.value ?? 0);
+        if (!typing) {
+          element.value =
+            fieldStruct.value !== null ? String(fieldStruct.value) : "";
+        }
       }
 
     } else if (uinode.elemType === COMPONENT_TYPES.ICON) {
