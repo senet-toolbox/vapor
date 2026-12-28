@@ -328,7 +328,7 @@ inline fn writeMappedString(
     string_map: []const []const u8,
     writer: anytype,
 ) !void {
-    try writer.write(string_map[@intFromEnum(value)]);
+    try writer.write(string_map[@backingInt(value)]);
 }
 
 fn directionToCSS(dir: Direction, writer: *Writer) !void {

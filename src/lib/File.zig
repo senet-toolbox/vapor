@@ -150,23 +150,23 @@ pub fn fileInfo(file_reader: *FileReader, file_index: usize) !FileInfo {
         const handle = Wasm.getFileInfoWasm(file_reader.event.id, file_index);
         const obj = DynamicObject.finalizeObject(handle);
         var cloned_form: FileInfo = .{};
-        const fields = @typeInfo(FileInfo).@"struct".fields;
-        inline for (fields, 0..) |field, i| {
+        const info = @typeInfo(FileInfo).@"struct";
+        inline for (info.field_names, info.field_types, 0..) |field_name, FieldType, i| {
             const obj_value = obj.fields.items[i].value;
-            switch (@typeInfo(field.type)) {
+            switch (@typeInfo(FieldType)) {
                 .pointer => |ptr| {
                     if (ptr.size == .slice) {
-                        @field(cloned_form, field.name) = obj_value.string;
+                        @field(cloned_form, field_name) = obj_value.string;
                     }
                 },
                 .int => {
                     if (obj_value == .string) {
-                        @field(cloned_form, field.name) = std.fmt.parseInt(field.type, obj_value.string, 10) catch |err| blk: {
-                            Vapor.report.err("Error parsing int field {s} value {s} {any}", .{ field.name, obj_value.string, err });
+                        @field(cloned_form, field_name) = std.fmt.parseInt(FieldType, obj_value.string, 10) catch |err| blk: {
+                            Vapor.report.err("Error parsing int field {s} value {s} {any}", .{ field_name, obj_value.string, err });
                             break :blk 0;
                         };
                     } else {
-                        @field(cloned_form, field.name) = @intCast(obj_value.int);
+                        @field(cloned_form, field_name) = @intCast(obj_value.int);
                         Vapor.report.err("WE NEED TO CHECK THIS SO THAT THE SIGNEDNESS IS OKAY", .{});
                     }
                 },

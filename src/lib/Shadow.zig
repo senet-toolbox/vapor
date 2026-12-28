@@ -75,7 +75,7 @@ pub const Layer = struct {
 // -- 2. The Main Shadow Container --
 const MAX_LAYERS = 4; // Sufficient for 99% of UI needs
 
-layers: [MAX_LAYERS]?Layer = [_]?Layer{null} ** MAX_LAYERS,
+layers: [MAX_LAYERS]?Layer = @splat(null),
 layer_count: u8 = 0,
 
 /// Start a new shadow definition

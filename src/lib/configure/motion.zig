@@ -72,7 +72,7 @@ fn handleTransform(transform: types.Transform, hash: *u32) types.PackedTransform
     packed_transform.type_ptr = 0;
     packed_transform.type_len = transform.type.len;
     for (transform.type) |property| {
-        hash.* +%= @intFromEnum(property);
+        hash.* +%= @backingInt(property);
     }
     return packed_transform;
 }

@@ -96,7 +96,8 @@ test "typing, adding with the button and with Enter, removing" {
     try expectText("item-text-0", "First");
     try expectText("draft", "");
 
-    const long = "A line longer than the 256 bytes an event's text used to be cut to. " ** 5;
+    const line = "A line longer than the 256 bytes an event's text used to be cut to. ";
+    const long = line ++ line ++ line ++ line ++ line;
     try ui.enter("draft", long);
     try ui.pressEnter("draft");
     // Shown without the space at the end, as in CSS.

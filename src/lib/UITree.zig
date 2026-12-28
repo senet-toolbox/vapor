@@ -392,7 +392,7 @@ const class_types = [10]ClassType{ .defined, .layout, .position, .margin_padding
 /// The style groups a node was configured with, by class index (see
 /// `class_types`); unconfigured groups are 0.
 fn usedGroups(field_ptrs: *const PackedFieldPtrs, hashes: [10]u32) [10]u32 {
-    var used = [_]u32{0} ** 10;
+    var used: [10]u32 = @splat(0);
     if (field_ptrs.layout_ptr != null) used[1] = hashes[1];
     if (field_ptrs.position_ptr != null) used[2] = hashes[2];
     if (field_ptrs.margins_paddings_ptr != null) used[3] = hashes[3];

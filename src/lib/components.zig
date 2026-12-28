@@ -26,9 +26,9 @@ pub fn assertTakesResizeEntry(comptime f: anytype) void {
     const info = @typeInfo(@TypeOf(f));
     if (info != .@"fn") @compileError("expected a function, got " ++ @typeName(@TypeOf(f)));
 
-    inline for (info.@"fn".params) |param| {
-        // param.type is ?type — it's null for `anytype`/generic params
-        if (param.type) |t| {
+    inline for (info.@"fn".param_types) |param_type| {
+        // Null for `anytype` and generic parameters.
+        if (param_type) |t| {
             if (t == Vapor.Kit.ResizeEntry) return; // found it, all good
         }
     }
@@ -1286,14 +1286,12 @@ const API = struct {
 };
 
 comptime {
-    const decls = std.meta.declarations(API);
-
-    for (decls) |decl| {
-        const val = @field(API, decl.name);
+    for (std.meta.declarations(API)) |name| {
+        const val = @field(API, name);
         const Type = @TypeOf(val);
         if (@typeInfo(Type) == .@"fn") {
             // Export it with its own name
-            @export(&val, .{ .name = decl.name });
+            @export(&val, .{ .name = name });
         }
     }
 }

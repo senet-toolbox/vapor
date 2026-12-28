@@ -3,7 +3,7 @@ const std = @import("std");
 fn generateHtml(b: *std.Build, static: bool, atomic: bool) *std.Build.Step {
     const target = b.graph.host;
 
-    const optimize = std.builtin.OptimizeMode.Debug;
+    const optimize = std.lang.Optimize.debug;
 
     // ---------------------
     //  Local modules

@@ -15,7 +15,7 @@ and the stylesheet.
 
 ## Requirements
 
-- **Zig 0.16.0** — Vapor tracks Zig closely and will not build on older versions.
+- **Zig 0.17.0** — Vapor tracks Zig closely and will not build on older versions.
 - A WebAssembly host. The shipping target is `wasm32-wasi`.
 
 ## Installation
@@ -627,7 +627,7 @@ const vapor = @import("vapor");
 
 const release = b.step("release", "Build the site to deploy");
 release.dependOn(vapor.addRelease(b, vapor_dep, .{
-    .wasm = release_exe, // your app built with .optimize = .ReleaseSmall
+    .wasm = release_exe, // your app built with .optimize = .small
     // Prerendered pages, only when asked for (zig build release -Dgenerate=true):
     .generate = if (generate) b.addRunArtifact(generator_exe) else null,
     .copy = &.{"robots.txt"},
@@ -654,6 +654,26 @@ at `index.html`. With it, every static route is prerendered as well (see
 below) and the fallback is `app.html`. The template must load the runtime as
 `"/bundle.min.js"`.
 
+## Quick rebuilds
+
+Zig can make wasm without LLVM, which is far quicker, and then rebuild only what
+changed. Give the app the option `-Ddev`:
+
+```zig
+// build.zig, after exe is made
+@import("vapor").addDevOption(b, exe);
+```
+
+and leave this running while you work:
+
+```sh
+zig build -Ddev -fincremental --watch
+```
+
+It is for development: the wasm is larger, and a crash names functions but no
+lines. `-Ddev` does nothing in a release build. `-fincremental` is new in Zig;
+if something looks wrong, restart without it.
+
 ## Build options
 
 | Option     | Default | Effect                                    |
@@ -674,13 +694,13 @@ pub const std_options = std.Options{
 
 Vapor reports its own problems — a failed allocation, an animation that was
 never registered, an `Element` used before `.ref()` — the same way, with the
-scope `.vapor`, so they show up as `[vapor] ...`. Debug and ReleaseSafe builds
-include them; ReleaseSmall and ReleaseFast leave them out.
+scope `.vapor`, so they show up as `[vapor] ...`. Debug and safe builds
+include them; small and fast ones leave them out.
 
 ## Bundle size
 
 Size depends almost entirely on what your application pulls in — icon sets and
-component libraries dominate. Build with `-Doptimize=ReleaseSmall` for the
+component libraries dominate. Build with `-Doptimize=small` for the
 smallest output, and measure your own binary rather than trusting a headline
 number.
 
@@ -714,8 +734,9 @@ zig build test     # run the test suite (also runs check)
 Browser tests drive `tests/browser/app` in headless Chrome (needs Node 22+):
 
 ```bash
-zig build browser-test                                   # client-rendered, Debug
-zig build browser-test -Dbrowser-optimize=ReleaseSmall   # what apps ship
+zig build browser-test                                   # client-rendered, debug
+zig build browser-test -Dbrowser-optimize=small          # what apps ship
+zig build browser-test -Dbrowser-dev=true                # Zig's own wasm backend
 zig build browser-test -Dbrowser-static=true             # prerendered pages, i.e. hydration
 node tests/browser/run.mjs --serve                       # serve the app on :8090 to poke at
 ```

@@ -6,7 +6,7 @@
     .name = .app,
     .version = "0.0.0",
     .fingerprint = 0xc96e70cf2ee1aa57, // Changing this has security and trust implications.
-    .minimum_zig_version = "0.16.0",
+    .minimum_zig_version = "0.17.0",
     // `metal create` runs `zig fetch --save=vapor` after scaffolding, which
     // fills this in with the current release. Do not pre-declare vapor here:
     // `--save` would keep the existing field name and write a URL into it.

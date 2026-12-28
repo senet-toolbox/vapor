@@ -128,7 +128,7 @@ fn crashPage() void {
 
 // ── /list : keyed children keep their DOM nodes across reorders ────────────
 
-var items_buf: [32]u32 = .{ 1, 2, 3, 4, 5 } ++ .{0} ** 27;
+var items_buf: [32]u32 = [_]u32{ 1, 2, 3, 4, 5 } ++ @as([27]u32, @splat(0));
 var items_len: usize = 5;
 var next_item: u32 = 6;
 

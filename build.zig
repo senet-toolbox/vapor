@@ -189,7 +189,7 @@ pub fn build(b: *std.Build) void {
     const abi_tool_mod = b.createModule(.{
         .root_source_file = b.path("tools/check_abi.zig"),
         .target = b.graph.host,
-        .optimize = .Debug,
+        .optimize = .debug,
     });
     const abi_tool = b.addExecutable(.{ .name = "check-abi", .root_module = abi_tool_mod });
     const run_abi = b.addRunArtifact(abi_tool);
@@ -210,11 +210,11 @@ pub fn build(b: *std.Build) void {
     const migrate_mod = b.createModule(.{
         .root_source_file = b.path("tools/migrate.zig"),
         .target = b.graph.host,
-        .optimize = .Debug,
+        .optimize = .debug,
     });
     const migrate_tool = b.addExecutable(.{ .name = "vapor-migrate", .root_module = migrate_mod });
     const run_migrate = b.addRunArtifact(migrate_tool);
-    if (b.args) |args| run_migrate.addArgs(args);
+    run_migrate.addPassthruArgs();
     run_migrate.has_side_effects = true;
     const migrate_step = b.step("migrate", "Rewrite an app's source for renamed vapor APIs (zig build migrate -- <dir> [--write])");
     migrate_step.dependOn(&run_migrate.step);
@@ -225,7 +225,7 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("tools/release.zig"),
         .target = b.graph.host,
-        .optimize = .Debug,
+        .optimize = .debug,
     }) })).step);
 
     // End-to-end tests in headless Chrome: builds tests/browser/app against
@@ -233,20 +233,22 @@ pub fn build(b: *std.Build) void {
     // and Chrome, so it is its own step rather than part of `test`.
     const browser_step = b.step("browser-test", "Run the browser tests (needs Node >= 22 and Chrome)");
     const browser_optimize = b.option(
-        std.builtin.OptimizeMode,
+        std.lang.Optimize,
         "browser-optimize",
-        "Optimize mode for the browser-test app (default Debug; CI also runs ReleaseSmall, what apps ship)",
-    ) orelse .Debug;
+        "Optimize mode for the browser-test app (default debug; CI also runs small, what apps ship)",
+    ) orelse .debug;
     const browser_static = b.option(
         bool,
         "browser-static",
         "Run the browser tests against prerendered pages (-Dgenerate), i.e. the hydration path",
     ) orelse false;
+    const browser_dev = b.option(bool, "browser-dev", "Build the browser-test app with -Ddev (Zig's own wasm backend)") orelse false;
     const build_app = b.addSystemCommand(&.{
         b.graph.zig_exe,
         "build",
         b.fmt("-Doptimize={s}", .{@tagName(browser_optimize)}),
         b.fmt("-Dgenerate={}", .{browser_static}),
+        b.fmt("-Ddev={}", .{browser_dev}),
     });
     build_app.setCwd(b.path("tests/browser/app"));
     build_app.has_side_effects = true;
@@ -278,7 +280,7 @@ fn addCheckStep(
     b: *std.Build,
     build_options_module: *std.Build.Module,
     config_module: *std.Build.Module,
-    optimize: std.builtin.OptimizeMode,
+    optimize: std.lang.Optimize,
 ) *std.Build.Step {
     const check_step = b.step("check", "Type-check every source file in the library");
 
@@ -398,6 +400,24 @@ fn addCheckStep(
     return check_step;
 }
 
+/// Adds `-Ddev` to an app's build, which makes the wasm with Zig's own backend
+/// instead of LLVM: far quicker, and it can rebuild only what changed.
+///
+///   zig build -Ddev --watch -fincremental
+///
+/// For development. The wasm is larger, and Zig writes no debug info for it, so
+/// a crash names functions but no lines. A release stays with LLVM: other
+/// optimize modes than debug ignore `-Ddev`.
+pub fn addDevOption(b: *std.Build, exe: *std.Build.Step.Compile) void {
+    const dev = b.option(bool, "dev", "Build the wasm quickly, for development") orelse false;
+    if (!dev or exe.root_module.optimize orelse .debug != .debug) return;
+    exe.use_llvm = false;
+    exe.use_lld = false;
+    // Zig's linker takes a function without a body for a mistake, unless told
+    // that the JS runtime has it.
+    exe.import_symbols = true;
+}
+
 pub const MacAppOptions = struct {
     /// Names the executable, zig-out/macos/<name>.
     name: []const u8,
@@ -410,7 +430,7 @@ pub const MacAppOptions = struct {
     root_source_file: std.Build.LazyPath,
     config: std.Build.LazyPath,
     theme: std.Build.LazyPath,
-    optimize: std.builtin.OptimizeMode,
+    optimize: std.lang.Optimize,
     /// Font files (TTF, OTF, WOFF or WOFF2) to build into the app, for
     /// `.fontFamily` and icons. Not needed for those in `Vapor.setFonts`.
     fonts: []const std.Build.LazyPath = &.{},
@@ -586,9 +606,10 @@ pub fn addMacApp(b: *std.Build, options: MacAppOptions) ?MacApp {
 /// `paths`, with what is in a folder instead of the folder.
 fn appFiles(b: *std.Build, paths: []const []const u8) []const []const u8 {
     const io = b.graph.io;
+    const root = b.root.root_dir.handle;
     var out: std.ArrayList([]const u8) = .empty;
     for (paths) |path| {
-        var folder = b.build_root.handle.openDir(io, path, .{ .iterate = true }) catch {
+        var folder = root.openDir(io, b.pathJoin(&.{ b.root.sub_path, path }), .{ .iterate = true }) catch {
             // A file, or missing, which building it says.
             out.append(b.allocator, path) catch @panic("OOM");
             continue;
@@ -597,7 +618,10 @@ fn appFiles(b: *std.Build, paths: []const []const u8) []const []const u8 {
         var walker = folder.walk(b.allocator) catch @panic("OOM");
         defer walker.deinit();
         const start = out.items.len;
+        // Zig remembers what this file decided until something named here changes.
+        b.dependOnDirectoryContents(b.path(path));
         while (walker.next(io) catch |err| std.debug.panic("addMacApp: cannot read {s}: {t}", .{ path, err })) |entry| {
+            if (entry.kind == .directory) b.dependOnDirectoryContents(b.path(b.pathJoin(&.{ path, entry.path })));
             if (entry.kind != .file or entry.basename[0] == '.') continue;
             out.append(b.allocator, b.fmt("{s}/{s}", .{ std.mem.trimEnd(u8, path, "/"), entry.path })) catch @panic("OOM");
         }
@@ -616,7 +640,7 @@ fn appFiles(b: *std.Build, paths: []const []const u8) []const []const u8 {
 fn addMacos(
     b: *std.Build,
     target: std.Build.ResolvedTarget,
-    optimize: std.builtin.OptimizeMode,
+    optimize: std.lang.Optimize,
     build_options_module: *std.Build.Module,
     test_step: *std.Build.Step,
 ) void {
@@ -679,13 +703,15 @@ fn addMacos(
 /// so a new module cannot silently opt out of type-checking.
 fn verifyCheckRootIsComplete(b: *std.Build, check_step: *std.Build.Step) void {
     const io = b.graph.io;
-    const root = b.build_root.handle;
+    const root = b.root.root_dir.handle;
+    b.dependOnFileContents(b.path("src/check.zig"));
+    b.dependOnDirectoryContents(b.path("src"));
 
-    const contents = root.readFileAlloc(io, "src/check.zig", b.allocator, .limited(1 << 20)) catch |err| {
+    const contents = root.readFileAlloc(io, b.pathJoin(&.{ b.root.sub_path, "src/check.zig" }), b.allocator, .limited(1 << 20)) catch |err| {
         std.debug.panic("check: cannot read src/check.zig: {t}", .{err});
     };
 
-    var src_dir = root.openDir(io, "src", .{ .iterate = true }) catch |err| {
+    var src_dir = root.openDir(io, b.pathJoin(&.{ b.root.sub_path, "src" }), .{ .iterate = true }) catch |err| {
         std.debug.panic("check: cannot open src/: {t}", .{err});
     };
     defer src_dir.close(io);
@@ -696,6 +722,7 @@ fn verifyCheckRootIsComplete(b: *std.Build, check_step: *std.Build.Step) void {
     var missing = std.array_list.Managed([]const u8).init(b.allocator);
 
     while (walker.next(io) catch @panic("walk failed")) |entry| {
+        if (entry.kind == .directory) b.dependOnDirectoryContents(b.path(b.pathJoin(&.{ "src", entry.path })));
         if (entry.kind != .file) continue;
         if (!std.mem.endsWith(u8, entry.path, ".zig")) continue;
         if (std.mem.eql(u8, entry.path, "check.zig")) continue;
@@ -728,7 +755,7 @@ fn verifyCheckRootIsComplete(b: *std.Build, check_step: *std.Build.Step) void {
 }
 
 pub const ReleaseOptions = struct {
-    /// The app's wasm. Build it with ReleaseSmall: it is what visitors download.
+    /// The app's wasm. Build it with `.small`: it is what visitors download.
     wasm: *std.Build.Step.Compile,
     /// Runs the app's static generator to prerender every page into
     /// `out_dir`. Left null, the site is client-rendered: template.html
@@ -767,14 +794,16 @@ pub fn addRelease(b: *std.Build, vapor_dep: *std.Build.Dependency, options: Rele
         .root_module = b.createModule(.{
             .root_source_file = vapor_dep.path("tools/release.zig"),
             .target = b.graph.host,
-            .optimize = .ReleaseSafe,
+            .optimize = .safe,
         }),
     });
-    const site = b.pathFromRoot(options.out_dir);
+    // Its paths are relative to the app.
+    const site = options.out_dir;
 
     // A release holds only what this build wrote: pages of removed routes
     // must not linger.
     const clean = b.addRunArtifact(tool);
+    clean.setCwd(b.path("."));
     clean.addArgs(&.{ "clean", site });
     clean.has_side_effects = true;
     if (options.generate) |generate| {
@@ -784,7 +813,7 @@ pub fn addRelease(b: *std.Build, vapor_dep: *std.Build.Dependency, options: Rele
     }
 
     var wasm = options.wasm.getEmittedBin();
-    if (b.findProgram(&.{"wasm-opt"}, &.{})) |wasm_opt| {
+    if (b.findProgram(.{ .names = &.{"wasm-opt"} })) |wasm_opt| {
         const opt = b.addSystemCommand(&.{
             wasm_opt,
             "-Oz",
@@ -797,25 +826,26 @@ pub fn addRelease(b: *std.Build, vapor_dep: *std.Build.Dependency, options: Rele
         opt.addFileArg(wasm);
         opt.addArg("-o");
         wasm = opt.addOutputFileArg("vapor.wasm");
-    } else |_| {}
+    }
 
     const fingerprint = b.addRunArtifact(tool);
+    fingerprint.setCwd(b.path("."));
     fingerprint.addArgs(&.{ "fingerprint", site });
     fingerprint.addPrefixedFileArg("--wasm=", wasm);
     fingerprint.addPrefixedFileArg("--bundle=", vapor_dep.path("js/dist/bundle.min.js"));
     fingerprint.addPrefixedFileArg("--browser=", vapor_dep.path("js/dist/browser.min.js"));
-    if (b.findProgram(&.{"brotli"}, &.{})) |brotli| {
+    if (b.findProgram(.{ .names = &.{"brotli"} })) |brotli| {
         const compress = b.addSystemCommand(&.{ brotli, "-q", "11", "-f", "-o" });
         const br = compress.addOutputFileArg("vapor.wasm.br");
         compress.addFileArg(wasm);
         fingerprint.addPrefixedFileArg("--wasm-br=", br);
-    } else |_| {}
+    }
     for (options.copy) |file| fingerprint.addPrefixedFileArg("--copy=", b.path(file));
     if (options.generate) |generate| {
         fingerprint.step.dependOn(&generate.step);
     } else {
         fingerprint.addPrefixedFileArg("--shell=", b.path("template.html"));
-        fingerprint.addArg(b.fmt("--assets={s}", .{b.pathFromRoot("assets")}));
+        fingerprint.addArg("--assets=assets");
         fingerprint.step.dependOn(&clean.step);
     }
     fingerprint.has_side_effects = true;

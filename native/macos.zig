@@ -1245,10 +1245,11 @@ fn fileAt(path: []const u8) ?[]const u8 {
 /// theme is its three numbers.
 fn themeVariable(_: *const anyopaque, name: []const u8) ?[]const u8 {
     const theme = Native.currentTheme() orelse return null;
-    inline for (@typeInfo(@TypeOf(theme.theme)).@"struct".fields) |field| {
-        if (std.mem.eql(u8, field.name, name)) switch (field.type) {
-            []const u8 => return @field(theme.theme, field.name),
-            Vapor.Types.Color => switch (@field(theme.theme, field.name)) {
+    const info = @typeInfo(@TypeOf(theme.theme)).@"struct";
+    inline for (info.field_names, info.field_types) |field_name, FieldType| {
+        if (std.mem.eql(u8, field_name, name)) switch (FieldType) {
+            []const u8 => return @field(theme.theme, field_name),
+            Vapor.Types.Color => switch (@field(theme.theme, field_name)) {
                 .Literal => |c| return std.fmt.allocPrint(host.scratch.allocator(), "{d},{d},{d}", .{ c.r, c.g, c.b }) catch null,
                 .Thematic => return null,
             },

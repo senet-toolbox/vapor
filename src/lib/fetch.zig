@@ -198,17 +198,17 @@ pub const Headers = struct {
 
         /// The next header that is set, or `null` when done.
         pub fn next(it: *Iterator) ?Field {
-            const fields = std.meta.fields(Self);
-            while (it.idx < fields.len) {
+            const names = @typeInfo(Self).@"struct".field_names;
+            while (it.idx < names.len) {
                 const i = it.idx;
                 it.idx += 1;
-                inline for (fields, 0..) |f, j| {
+                inline for (names, 0..) |field_name, j| {
                     if (i == j) {
                         // non-optional []const u8 coerces to ?[]const u8,
                         // so this one line handles both kinds of field
-                        const opt: ?[]const u8 = @field(it.headers, f.name);
+                        const opt: ?[]const u8 = @field(it.headers, field_name);
                         if (opt) |v| return .{
-                            .name = comptime headerName(f.name),
+                            .name = comptime headerName(field_name),
                             .value = v,
                         };
                     }
@@ -910,7 +910,7 @@ pub fn finish(id: u32, finished: Finished) void {
             .redirected = finished.redirected,
         } });
     } else {
-        const phrase = if (finished.status) |code| @as(std.http.Status, @enumFromInt(code)).phrase() orelse "" else finished.message;
+        const phrase = if (finished.status) |code| @as(std.http.Status, @fromBackingInt(@intCast(code))).phrase() orelse "" else finished.message;
         cb.call(.{ .err = .{
             .code = status,
             .message = keep(arena, phrase),

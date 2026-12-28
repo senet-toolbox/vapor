@@ -6,8 +6,24 @@ version and are listed with a migration note.
 
 ## [Unreleased]
 
+### Breaking
+
+- Needs Zig 0.17.0. In an app's build.zig:
+
+  | Before | After |
+  | --- | --- |
+  | `.optimize = .Debug`, `.ReleaseSmall`, … | `.debug`, `.small`, `.safe`, `.fast` |
+  | `if (b.args) \|args\| run.addArgs(args);` | `run.addPassthruArgs();` |
+  | `b.addModule("config", …)` in the static generator too | `b.createModule(…)`: a name can be added once |
+
+  In its code, `x ** n` is gone (`@splat`), and `@typeInfo(T).@"struct".fields`
+  is `field_names` and `field_types`. `zig fmt` renames `@intFromEnum`.
+
 ### Added
 
+- `addDevOption` in build.zig gives an app `-Ddev`, which makes the wasm with
+  Zig's own backend instead of LLVM. With `-fincremental --watch` only what
+  changed is rebuilt. See "Quick rebuilds" in the README.
 - Apps can run in a Mac window without a browser (experimental): the module
   `vapor-macos` shows the same pages with AppKit views, laid out by a flexbox
   engine in Zig. `addMacApp` in vapor's build.zig adds `zig build macos` to

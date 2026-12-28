@@ -6,7 +6,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 pub var isGenerated = !isWasi;
 pub const isWasi = builtin.target.cpu.arch == .wasm32;
-pub const debug = builtin.mode == .Debug;
+pub const debug = builtin.mode == .debug;
 const types = @import("types.zig");
 const UIContext = @import("UITree.zig");
 const UINode = @import("UITree.zig").UINode;
@@ -965,7 +965,7 @@ pub inline fn removeElementEventListener(
 ) ?usize {
     if (isWasi) {
         var onid = hashKey(ui_node.uuid);
-        onid +%= @intFromEnum(event_type);
+        onid +%= @backingInt(event_type);
         const event_type_str = std.enums.tagName(types.EventType, event_type) orelse return null;
         Wasm.removeElementEventListener(ui_node.uuid.ptr, ui_node.uuid.len, event_type_str.ptr, event_type_str.len, onid);
         return onid;
@@ -1000,7 +1000,7 @@ pub inline fn registerHook(
         report.err("Event Callback Error: {any}", .{err});
     };
 
-    Wasm.createHookWASM(url.ptr, url.len, id, @intFromEnum(hook_type));
+    Wasm.createHookWASM(url.ptr, url.len, id, @backingInt(hook_type));
     return id;
 }
 

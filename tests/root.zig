@@ -483,7 +483,7 @@ fn initRenderCycleRuntime(route: []const u8) void {
 }
 
 fn renderRoute(route: []const u8) !*UINode {
-    const owned_route = try Vapor.lib.allocator_global.dupeZ(u8, route);
+    const owned_route = try Vapor.lib.allocator_global.dupeSentinel(u8, route, 0);
     try Vapor.lib.renderCycle(owned_route.ptr);
     return Vapor.lib.getRenderUINodeRootPtr() orelse error.MissingRenderRoot;
 }
@@ -547,7 +547,7 @@ test "onCommit runs its callback once per render" {
     try std.testing.expectEqual(@as(u32, 2), commit_calls);
 }
 
-const big_svg = "<svg>" ++ ("<g/>" ** 600) ++ "</svg>";
+const big_svg = "<svg>" ++ @as([600 * 4]u8, @bitCast(@as([600][4]u8, @splat("<g/>".*)))) ++ "</svg>";
 fn BigSvgPage() void {
     Vapor.Svg(.{ .svg = big_svg }).end();
 }
@@ -879,7 +879,7 @@ test "jwt still rejects a correct-length but wrong signature" {
     // Exactly 32 bytes of zeroes: right length, wrong value. This must fail on
     // the constant-time compare, not on the length guard.
     const encoder = std.base64.url_safe_no_pad.Encoder;
-    const zeroes = [_]u8{0} ** 32;
+    const zeroes: [32]u8 = @splat(0);
     const sig_b64 = try allocator.alloc(u8, encoder.calcSize(zeroes.len));
     _ = encoder.encode(sig_b64, &zeroes);
 
@@ -1387,7 +1387,7 @@ test "style compiler truncates instead of running past its buffer" {
     defer std.testing.expectEqual(@as(u32, 0), Vapor.lib.expected_reports) catch @panic("expected error not reported");
     // A generous tail the writer is not allowed to touch. Before Writer was
     // bounds-checked, an oversized style walked straight into it.
-    var backing = [_]u8{0xAA} ** 128;
+    var backing: [128]u8 = @splat(0xAA);
     const capacity = 16;
 
     var writer: Vapor.Writer = undefined;
@@ -1412,7 +1412,7 @@ test "style compiler keeps truncating safely once full" {
     // The overflow is reported once, as an error.
     Vapor.lib.expected_reports = 1;
     defer std.testing.expectEqual(@as(u32, 0), Vapor.lib.expected_reports) catch @panic("expected error not reported");
-    var backing = [_]u8{0xAA} ** 96;
+    var backing: [96]u8 = @splat(0xAA);
     const capacity = 8;
     var writer: Vapor.Writer = undefined;
     writer.init(backing[0..capacity]);
@@ -2021,8 +2021,8 @@ test "transition properties are written with their CSS names" {
         try std.testing.expect(!std.mem.eql(u8, name, "height"));
     }
     // Every property but the groups names exactly one.
-    inline for (@typeInfo(P).@"enum".fields) |field| {
-        const p: P = @enumFromInt(field.value);
+    inline for (@typeInfo(P).@"enum".field_names) |name| {
+        const p = @field(P, name);
         switch (p) {
             .look, .none, .layout => {},
             else => try std.testing.expectEqual(@as(usize, 1), p.names().len),

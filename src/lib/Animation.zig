@@ -63,10 +63,10 @@ pub const PropSet = struct {
 /// `.at(20).setAll(.{ .translateX = -8, .skewX = -10, .opacity = 0.9 })`.
 pub fn setAll(self: Animation, props: PropSet) Animation {
     var a = self;
-    inline for (@typeInfo(PropSet).@"struct".fields) |field| {
-        if (@field(props, field.name)) |value| {
+    inline for (@typeInfo(PropSet).@"struct".field_names) |field_name| {
+        if (@field(props, field_name)) |value| {
             // By name: PropSet lists a subset of AnimationType, not a prefix.
-            a = a.set(@field(AnimationType, field.name), value);
+            a = a.set(@field(AnimationType, field_name), value);
         }
     }
     return a;
@@ -499,7 +499,7 @@ const MAX_KEYFRAMES = 12;
 
 pub const Keyframe = struct {
     percent: f32, // 0 to 100
-    props: [MAX_PROPS_PER_FRAME]?PropValue = [_]?PropValue{null} ** MAX_PROPS_PER_FRAME,
+    props: [MAX_PROPS_PER_FRAME]?PropValue = @splat(null),
     count: u8 = 0,
 
     /// The keyframe with property `t` set to `v`; ignored past 8 properties.
@@ -547,14 +547,14 @@ pub const Keyframe = struct {
 
 const MAX_PROPERTIES = 8;
 
-frames: [MAX_KEYFRAMES]?Keyframe = [_]?Keyframe{null} ** MAX_KEYFRAMES,
+frames: [MAX_KEYFRAMES]?Keyframe = @splat(null),
 frame_count: u8 = 0,
 // Used for the builder chain to know which frame we are editing
 current_percent: f32 = 0,
 
 // Core animation fields
 _name: []const u8,
-properties: [MAX_PROPERTIES]?Property = [_]?Property{null} ** MAX_PROPERTIES,
+properties: [MAX_PROPERTIES]?Property = @splat(null),
 property_count: u8 = 0,
 duration_ms: u32 = 1000,
 delay_ms: u32 = 0,

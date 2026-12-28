@@ -781,7 +781,7 @@ pub fn setGlobalStyleVariables(catalog: Catalog) void {
     if (!Vapor.isWasi) Vapor.Native.setThemes(catalog.themes);
     // Each call writes the variables from the start, its default included.
     has_default = false;
-    const theme_fields = @typeInfo(Theme.Colors).@"struct".fields;
+    const colors = @typeInfo(Theme.Colors).@"struct";
     var writer: Writer = undefined;
     writer.init(&global_buffer);
 
@@ -805,10 +805,8 @@ pub fn setGlobalStyleVariables(catalog: Catalog) void {
         }
         writer.write(" {\n") catch {};
 
-        inline for (theme_fields) |field| {
-            const field_value = @field(theme, field.name);
-            const field_name = field.name;
-            const field_type = field.type;
+        inline for (colors.field_names, colors.field_types) |field_name, field_type| {
+            const field_value = @field(theme, field_name);
             switch (field_type) {
                 []const u8 => {
                     writer.write("--") catch {};

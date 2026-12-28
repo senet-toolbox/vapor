@@ -275,8 +275,8 @@ fn isJsonSerializableImpl(comptime T: type, comptime depth: usize) bool {
 
         .@"union" => |u| {
             if (u.tag_type == null) return false;
-            inline for (u.fields) |field| {
-                if (field.type != void and !isJsonSerializableImpl(field.type, depth + 1)) {
+            inline for (u.field_types) |FieldType| {
+                if (FieldType != void and !isJsonSerializableImpl(FieldType, depth + 1)) {
                     return false;
                 }
             }
@@ -284,8 +284,8 @@ fn isJsonSerializableImpl(comptime T: type, comptime depth: usize) bool {
         },
 
         .@"struct" => |s| {
-            inline for (s.fields) |field| {
-                if (!isJsonSerializableImpl(field.type, depth + 1)) {
+            inline for (s.field_types) |FieldType| {
+                if (!isJsonSerializableImpl(FieldType, depth + 1)) {
                     return false;
                 }
             }
@@ -395,12 +395,12 @@ fn serializeValue(writer: anytype, value: anytype, config: SerializeConfig, dept
             try writer.writeAll("{\"");
             try writer.writeAll(@tagName(value));
             try writer.writeAll("\":");
-            inline for (u.fields) |field| {
-                if (std.mem.eql(u8, @tagName(value), field.name)) {
-                    if (field.type == void) {
+            inline for (u.field_names, u.field_types) |field_name, FieldType| {
+                if (std.mem.eql(u8, @tagName(value), field_name)) {
+                    if (FieldType == void) {
                         try writer.writeAll("null");
                     } else {
-                        try serializeValue(writer, @field(value, field.name), config, depth + 1);
+                        try serializeValue(writer, @field(value, field_name), config, depth + 1);
                     }
                 }
             }
@@ -410,21 +410,21 @@ fn serializeValue(writer: anytype, value: anytype, config: SerializeConfig, dept
         .@"struct" => |s| {
             if (s.is_tuple) {
                 try writer.writeByte('[');
-                inline for (s.fields, 0..) |field, i| {
+                inline for (s.field_names, 0..) |field_name, i| {
                     if (i > 0) try writer.writeByte(',');
-                    try serializeValue(writer, @field(value, field.name), config, depth + 1);
+                    try serializeValue(writer, @field(value, field_name), config, depth + 1);
                 }
                 try writer.writeByte(']');
             } else {
                 try writer.writeByte('{');
                 var first = true;
-                inline for (s.fields) |field| {
+                inline for (s.field_names) |field_name| {
                     if (!first) try writer.writeByte(',');
                     first = false;
                     try writer.writeByte('"');
-                    try writer.writeAll(field.name);
+                    try writer.writeAll(field_name);
                     try writer.writeAll("\":");
-                    try serializeValue(writer, @field(value, field.name), config, depth + 1);
+                    try serializeValue(writer, @field(value, field_name), config, depth + 1);
                 }
                 try writer.writeByte('}');
             }
@@ -446,29 +446,29 @@ test "hashToBase62 encodes zero as \"0\"" {
 /// parameters and result. Editors (ZLS) complete the arguments of a method
 /// declared on the builder, not of one aliased from another file.
 pub fn expectWrapsMethods(comptime Builder: type, comptime Methods: type) !void {
-    inline for (@typeInfo(Methods).@"struct".decls) |decl| {
-        const Method = @TypeOf(@field(Methods, decl.name));
+    inline for (@typeInfo(Methods).@"struct".decl_names) |name| {
+        const Method = @TypeOf(@field(Methods, name));
         const method = switch (@typeInfo(Method)) {
             .@"fn" => |f| f,
             else => continue,
         };
-        if (method.params.len == 0 or method.params[0].type != *const Builder) continue;
-        if (!@hasDecl(Builder, decl.name)) {
-            std.debug.print("{s} has no method {s}\n", .{ @typeName(Builder), decl.name });
+        if (method.param_types.len == 0 or method.param_types[0] != *const Builder) continue;
+        if (!@hasDecl(Builder, name)) {
+            std.debug.print("{s} has no method {s}\n", .{ @typeName(Builder), name });
             return error.MissingMethod;
         }
-        const wrapper = switch (@typeInfo(@TypeOf(@field(Builder, decl.name)))) {
+        const wrapper = switch (@typeInfo(@TypeOf(@field(Builder, name)))) {
             .@"fn" => |f| f,
             else => return error.MissingMethod,
         };
-        const same = comptime wrapper.calling_convention == .@"inline" and
-            wrapper.params.len == method.params.len and
+        const same = comptime wrapper.attrs.@"callconv" == .@"inline" and
+            wrapper.param_types.len == method.param_types.len and
             wrapper.return_type == method.return_type and
-            for (wrapper.params, method.params) |a, b| {
-                if (a.type != b.type or a.is_generic != b.is_generic or a.is_noalias != b.is_noalias) break false;
+            for (wrapper.param_types, method.param_types, wrapper.param_attrs, method.param_attrs) |a, b, a_attrs, b_attrs| {
+                if (a != b or a_attrs.@"noalias" != b_attrs.@"noalias") break false;
             } else true;
         if (!same) {
-            std.debug.print("{s}.{s} is not an inline method with the parameters of the one it calls\n", .{ @typeName(Builder), decl.name });
+            std.debug.print("{s}.{s} is not an inline method with the parameters of the one it calls\n", .{ @typeName(Builder), name });
             return error.MethodMismatch;
         }
     }

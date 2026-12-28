@@ -807,14 +807,12 @@ export fn onWssClose(id: u32) void {
 // --- Auto-Export Magic ---
 // This runs automatically when this file is imported
 comptime {
-    const decls = std.meta.declarations(API);
-
-    for (decls) |decl| {
-        const val = @field(API, decl.name);
+    for (std.meta.declarations(API)) |name| {
+        const val = @field(API, name);
         const Type = @TypeOf(val);
         if (@typeInfo(Type) == .@"fn") {
             // Export it with its own name
-            @export(&val, .{ .name = decl.name });
+            @export(&val, .{ .name = name });
         }
     }
 }

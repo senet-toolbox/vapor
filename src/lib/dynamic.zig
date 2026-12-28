@@ -47,47 +47,47 @@ pub const DynamicObject = struct {
 /// of `T` takes the i-th field of the object.
 pub fn convertFromDynamicToType(comptime T: type, dyn_object: *DynamicObject) T {
     var new_object: T = undefined;
-    const fields = @typeInfo(T).@"struct".fields;
-    inline for (fields, 0..) |field, i| {
+    const info = @typeInfo(T).@"struct";
+    inline for (info.field_names, info.field_types, 0..) |field_name, FieldT, i| {
         const dyn_field_value = dyn_object.fields.items[i].value;
         const dyn_field_type = dyn_object.fields.items[i].type;
-        switch (@typeInfo(field.type)) {
+        switch (@typeInfo(FieldT)) {
             .pointer => |ptr| {
                 if (ptr.size == .slice) {
-                    @field(new_object, field.name) = dyn_field_value.string;
+                    @field(new_object, field_name) = dyn_field_value.string;
                 } else {
-                    Vapor.report.err("Not implemented yet, TYPE: {any}", .{field.type});
+                    Vapor.report.err("Not implemented yet, TYPE: {any}", .{FieldT});
                 }
             },
             .int => {
                 if (dyn_field_type == .int) {
-                    @field(new_object, field.name) = @as(field.type, @intCast(dyn_field_value.int));
+                    @field(new_object, field_name) = @as(FieldT, @intCast(dyn_field_value.int));
                 } else {
-                    Vapor.report.err("Not implemented yet, TYPE: {any}", .{field.type});
+                    Vapor.report.err("Not implemented yet, TYPE: {any}", .{FieldT});
                 }
             },
             .float => {
                 if (dyn_field_type == .float) {
-                    @field(new_object, field.name) = @as(field.type, @floatCast(dyn_field_value.float));
+                    @field(new_object, field_name) = @as(FieldT, @floatCast(dyn_field_value.float));
                 } else if (dyn_field_type == .int) {
-                    @field(new_object, field.name) = @as(field.type, @floatFromInt(dyn_field_value.int));
+                    @field(new_object, field_name) = @as(FieldT, @floatFromInt(dyn_field_value.int));
                 } else {
-                    Vapor.report.err("Not implemented yet, TYPE: {any} {any}", .{ field.type, dyn_field_value });
-                    Vapor.report.err("Not implemented yet, TYPE: {any} {any}", .{ field.type, dyn_field_value });
+                    Vapor.report.err("Not implemented yet, TYPE: {any} {any}", .{ FieldT, dyn_field_value });
+                    Vapor.report.err("Not implemented yet, TYPE: {any} {any}", .{ FieldT, dyn_field_value });
                 }
             },
             .bool => {
                 if (dyn_field_type == .bool) {
-                    @field(new_object, field.name) = dyn_field_value.bool;
+                    @field(new_object, field_name) = dyn_field_value.bool;
                 } else {
-                    Vapor.report.err("Not implemented yet, TYPE: {any}", .{field.type});
+                    Vapor.report.err("Not implemented yet, TYPE: {any}", .{FieldT});
                 }
             },
             .@"struct" => {
                 if (dyn_field_type == .object) {
-                    @field(new_object, field.name) = convertFromDynamicToType(field.type, dyn_field_value.object);
+                    @field(new_object, field_name) = convertFromDynamicToType(FieldT, dyn_field_value.object);
                 } else {
-                    Vapor.report.err("Not implemented yet, TYPE: {any}", .{field.type});
+                    Vapor.report.err("Not implemented yet, TYPE: {any}", .{FieldT});
                 }
             },
             else => {},
@@ -121,19 +121,19 @@ pub fn FieldDescriptor() type {
 pub fn exportStruct(comptime T: type) type {
     return struct {
         pub var instance: T = undefined;
-        var descriptors: [@typeInfo(T).@"struct".fields.len]FieldDescriptor() = undefined;
+        var descriptors: [@typeInfo(T).@"struct".field_names.len]FieldDescriptor() = undefined;
 
         /// Records `T`'s field layout.
         pub fn init() void {
-            const fields = @typeInfo(T).@"struct".fields;
-            inline for (fields, 0..) |field, i| {
+            const info = @typeInfo(T).@"struct";
+            inline for (info.field_names, info.field_types, 0..) |field_name, FieldT, i| {
                 descriptors[i] = .{
-                    .name_ptr = field.name.ptr,
-                    .name_len = field.name.len,
-                    .offset = @offsetOf(T, field.name),
-                    .type_id = getTypeId(field.type),
-                    .size = @sizeOf(getUnderlyingType(field.type)),
-                    .can_be_null = @typeInfo(field.type) == .optional,
+                    .name_ptr = field_name.ptr,
+                    .name_len = field_name.len,
+                    .offset = @offsetOf(T, field_name),
+                    .type_id = getTypeId(FieldT),
+                    .size = @sizeOf(getUnderlyingType(FieldT)),
+                    .can_be_null = @typeInfo(FieldT) == .optional,
                 };
             }
         }
@@ -145,7 +145,7 @@ pub fn exportStruct(comptime T: type) type {
 
         /// Number of fields in `T`.
         pub fn getFieldCount() u32 {
-            return @typeInfo(T).@"struct".fields.len;
+            return @typeInfo(T).@"struct".field_names.len;
         }
 
         /// The layout of field `index`.
@@ -244,16 +244,15 @@ pub const API = struct {
 
 // --- Auto-Export Magic ---
 comptime {
-    const decls = std.meta.declarations(API);
-    for (decls) |decl| {
+    for (std.meta.declarations(API)) |name| {
         // We only care about public functions inside the API struct
-        const val = @field(API, decl.name);
+        const val = @field(API, name);
         const Type = @TypeOf(val);
 
         // Check if it is a function
         if (@typeInfo(Type) == .@"fn") {
             // Export it using its declared name
-            @export(&val, .{ .name = decl.name });
+            @export(&val, .{ .name = name });
         }
     }
 }

@@ -101,7 +101,7 @@ pub fn configure(ui_ctx: *UIContext, elem_decl: ElemDecl) *UINode {
         current_open.uuid = style.?.id.?;
     }
     current_open.finger_print +%= parent.finger_print;
-    current_open.finger_print +%= @intFromEnum(current_open.type);
+    current_open.finger_print +%= @backingInt(current_open.type);
     if (elem_decl.elem_type == .Svg) {
         current_open.text = elem_decl.svg;
         current_open.finger_print +%= hashKey(elem_decl.svg);
@@ -144,7 +144,7 @@ pub fn configure(ui_ctx: *UIContext, elem_decl: ElemDecl) *UINode {
                 current_open.finger_print +%= hashKey(value);
                 current_open.finger_print +%= hashKey(default_value);
                 // current_open.finger_print +%= hashKey(string.default orelse "");
-                current_open.finger_print +%= @intFromEnum(string.type);
+                current_open.finger_print +%= @backingInt(string.type);
             },
             else => {},
         }
@@ -181,7 +181,7 @@ pub fn configure(ui_ctx: *UIContext, elem_decl: ElemDecl) *UINode {
 
     if (current_open.event_handlers) |handlers| {
         for (handlers.handlers.items) |handler| {
-            current_open.finger_print +%= @intFromEnum(handler.event_type);
+            current_open.finger_print +%= @backingInt(handler.event_type);
         }
     }
 
@@ -299,7 +299,7 @@ pub fn configure(ui_ctx: *UIContext, elem_decl: ElemDecl) *UINode {
 
     current_open.identity_hash +%= current_open.props_hash;
     current_open.identity_hash +%= current_open.style_hash;
-    current_open.identity_hash +%= @intFromEnum(current_open.type);
+    current_open.identity_hash +%= @backingInt(current_open.type);
 
     return current_open;
 }
@@ -322,7 +322,7 @@ pub fn configureByNode(ui_node: ?*UINode, elem_decl: ElemDecl) *UINode {
         current_open.uuid = style.id.?;
     }
     current_open.finger_print +%= parent.finger_print;
-    current_open.finger_print +%= @intFromEnum(current_open.type);
+    current_open.finger_print +%= @backingInt(current_open.type);
     if (elem_decl.elem_type == .Svg) {
         current_open.text = elem_decl.svg;
         current_open.finger_print +%= hashKey(elem_decl.svg);
@@ -350,7 +350,7 @@ pub fn configureByNode(ui_node: ?*UINode, elem_decl: ElemDecl) *UINode {
                 }
                 current_open.finger_print +%= hashKey(value);
                 current_open.finger_print +%= hashKey(default_value);
-                current_open.finger_print +%= @intFromEnum(radio.type);
+                current_open.finger_print +%= @backingInt(radio.type);
             },
 
             .string => |string| {
@@ -364,7 +364,7 @@ pub fn configureByNode(ui_node: ?*UINode, elem_decl: ElemDecl) *UINode {
                 }
                 current_open.finger_print +%= hashKey(value);
                 current_open.finger_print +%= hashKey(default_value);
-                current_open.finger_print +%= @intFromEnum(string.type);
+                current_open.finger_print +%= @backingInt(string.type);
             },
             .email => |email| {
                 var value: []const u8 = "";
@@ -377,7 +377,7 @@ pub fn configureByNode(ui_node: ?*UINode, elem_decl: ElemDecl) *UINode {
                 }
                 current_open.finger_print +%= hashKey(value);
                 current_open.finger_print +%= hashKey(default_value);
-                current_open.finger_print +%= @intFromEnum(email.type);
+                current_open.finger_print +%= @backingInt(email.type);
             },
             .telephone => |telephone| {
                 var value: []const u8 = "";
@@ -390,7 +390,7 @@ pub fn configureByNode(ui_node: ?*UINode, elem_decl: ElemDecl) *UINode {
                 }
                 current_open.finger_print +%= hashKey(value);
                 current_open.finger_print +%= hashKey(default_value);
-                current_open.finger_print +%= @intFromEnum(telephone.type);
+                current_open.finger_print +%= @backingInt(telephone.type);
             },
             .file => |file| {
                 var value: []const u8 = "";
@@ -403,7 +403,7 @@ pub fn configureByNode(ui_node: ?*UINode, elem_decl: ElemDecl) *UINode {
                 }
                 current_open.finger_print +%= hashKey(value);
                 current_open.finger_print +%= hashKey(default_value);
-                current_open.finger_print +%= @intFromEnum(file.type);
+                current_open.finger_print +%= @backingInt(file.type);
             },
             .date => |date| {
                 var value: []const u8 = "";
@@ -416,7 +416,7 @@ pub fn configureByNode(ui_node: ?*UINode, elem_decl: ElemDecl) *UINode {
                 }
                 current_open.finger_print +%= hashKey(value);
                 current_open.finger_print +%= hashKey(default_value);
-                current_open.finger_print +%= @intFromEnum(date.type);
+                current_open.finger_print +%= @backingInt(date.type);
             },
             .password => |password| {
                 var value: []const u8 = "";
@@ -429,17 +429,17 @@ pub fn configureByNode(ui_node: ?*UINode, elem_decl: ElemDecl) *UINode {
                 }
                 current_open.finger_print +%= hashKey(value);
                 current_open.finger_print +%= hashKey(default_value);
-                current_open.finger_print +%= @intFromEnum(password.type);
+                current_open.finger_print +%= @backingInt(password.type);
             },
             .int => |number| {
                 current_open.finger_print +%= @as(u32, @intCast(number.value orelse 0));
                 current_open.finger_print +%= @as(u32, @intCast(number.default orelse 0));
-                current_open.finger_print +%= @intFromEnum(number.type);
+                current_open.finger_print +%= @backingInt(number.type);
             },
             .float => |number| {
                 current_open.finger_print +%= @as(u32, @intFromFloat(number.value orelse 0));
                 current_open.finger_print +%= @as(u32, @intFromFloat(number.default orelse 0));
-                current_open.finger_print +%= @intFromEnum(number.type);
+                current_open.finger_print +%= @backingInt(number.type);
             },
         }
     }
@@ -595,7 +595,7 @@ pub fn configureByNode(ui_node: ?*UINode, elem_decl: ElemDecl) *UINode {
 
     current_open.identity_hash +%= current_open.props_hash;
     current_open.identity_hash +%= current_open.style_hash;
-    current_open.identity_hash +%= @intFromEnum(current_open.type);
+    current_open.identity_hash +%= @backingInt(current_open.type);
 
     return current_open;
 }
@@ -615,7 +615,7 @@ pub fn configurePlainByNode(ui_node: ?*UINode, elem_decl: ElemDecl) *UINode {
     }
 
     current_open.finger_print +%= parent.finger_print;
-    current_open.finger_print +%= @intFromEnum(current_open.type);
+    current_open.finger_print +%= @backingInt(current_open.type);
     if (elem_decl.elem_type == .Svg) {
         current_open.text = elem_decl.svg;
         current_open.finger_print +%= hashKey(elem_decl.svg);
@@ -643,7 +643,7 @@ pub fn configurePlainByNode(ui_node: ?*UINode, elem_decl: ElemDecl) *UINode {
                 }
                 current_open.finger_print +%= hashKey(value);
                 current_open.finger_print +%= hashKey(default_value);
-                current_open.finger_print +%= @intFromEnum(string.type);
+                current_open.finger_print +%= @backingInt(string.type);
             },
             .radio => |radio| {
                 var value: []const u8 = "";
@@ -656,7 +656,7 @@ pub fn configurePlainByNode(ui_node: ?*UINode, elem_decl: ElemDecl) *UINode {
                 }
                 current_open.finger_print +%= hashKey(value);
                 current_open.finger_print +%= hashKey(default_value);
-                current_open.finger_print +%= @intFromEnum(radio.type);
+                current_open.finger_print +%= @backingInt(radio.type);
             },
             .email => |email| {
                 var value: []const u8 = "";
@@ -669,7 +669,7 @@ pub fn configurePlainByNode(ui_node: ?*UINode, elem_decl: ElemDecl) *UINode {
                 }
                 current_open.finger_print +%= hashKey(value);
                 current_open.finger_print +%= hashKey(default_value);
-                current_open.finger_print +%= @intFromEnum(email.type);
+                current_open.finger_print +%= @backingInt(email.type);
             },
             .telephone => |telephone| {
                 var value: []const u8 = "";
@@ -682,7 +682,7 @@ pub fn configurePlainByNode(ui_node: ?*UINode, elem_decl: ElemDecl) *UINode {
                 }
                 current_open.finger_print +%= hashKey(value);
                 current_open.finger_print +%= hashKey(default_value);
-                current_open.finger_print +%= @intFromEnum(telephone.type);
+                current_open.finger_print +%= @backingInt(telephone.type);
             },
             .file => |file| {
                 var value: []const u8 = "";
@@ -695,7 +695,7 @@ pub fn configurePlainByNode(ui_node: ?*UINode, elem_decl: ElemDecl) *UINode {
                 }
                 current_open.finger_print +%= hashKey(value);
                 current_open.finger_print +%= hashKey(default_value);
-                current_open.finger_print +%= @intFromEnum(file.type);
+                current_open.finger_print +%= @backingInt(file.type);
             },
             .date => |date| {
                 var value: []const u8 = "";
@@ -708,7 +708,7 @@ pub fn configurePlainByNode(ui_node: ?*UINode, elem_decl: ElemDecl) *UINode {
                 }
                 current_open.finger_print +%= hashKey(value);
                 current_open.finger_print +%= hashKey(default_value);
-                current_open.finger_print +%= @intFromEnum(date.type);
+                current_open.finger_print +%= @backingInt(date.type);
             },
             .password => |password| {
                 var value: []const u8 = "";
@@ -721,17 +721,17 @@ pub fn configurePlainByNode(ui_node: ?*UINode, elem_decl: ElemDecl) *UINode {
                 }
                 current_open.finger_print +%= hashKey(value);
                 current_open.finger_print +%= hashKey(default_value);
-                current_open.finger_print +%= @intFromEnum(password.type);
+                current_open.finger_print +%= @backingInt(password.type);
             },
             .int => |number| {
                 current_open.finger_print +%= @as(u32, @intCast(number.value orelse 0));
                 current_open.finger_print +%= @as(u32, @intCast(number.default orelse 0));
-                current_open.finger_print +%= @intFromEnum(number.type);
+                current_open.finger_print +%= @backingInt(number.type);
             },
             .float => |number| {
                 current_open.finger_print +%= @as(u32, @intFromFloat(number.value orelse 0));
                 current_open.finger_print +%= @as(u32, @intFromFloat(number.default orelse 0));
-                current_open.finger_print +%= @intFromEnum(number.type);
+                current_open.finger_print +%= @backingInt(number.type);
             },
         }
     }

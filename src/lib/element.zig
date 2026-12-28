@@ -451,7 +451,7 @@ pub const Element = struct {
         if (attributes.bottom) |s| try w.print("bottom:{s};", .{s.toString()});
         if (attributes.right) |s| try w.print("right:{s};", .{s.toString()});
         if (attributes.flex_type) |ft|
-            try w.print("display:{s};", .{flex_type_map[@intFromEnum(ft)]});
+            try w.print("display:{s};", .{flex_type_map[@backingInt(ft)]});
 
         // 2) user inline style appended last so it wins (or first if you want structured to win)
         if (self.extra_inline_style) |s| _ = try w.write(s);
@@ -481,7 +481,7 @@ pub const Element = struct {
         if (attributes.bottom) |s| try w.print("bottom:{s};", .{s.toString()});
         if (attributes.right) |s| try w.print("right:{s};", .{s.toString()});
         if (attributes.flex_type) |ft|
-            try w.print("display:{s};", .{flex_type_map[@intFromEnum(ft)]});
+            try w.print("display:{s};", .{flex_type_map[@backingInt(ft)]});
 
         // 2) user inline style appended last so it wins (or first if you want structured to win)
         if (self.extra_inline_style) |s| _ = try w.write(s);
@@ -511,11 +511,9 @@ pub const Element = struct {
             return;
         };
 
-        const fields = @typeInfo(Style).@"struct".fields;
-        inline for (fields) |field| {
-            const field_value = @field(style, field.name);
-            const field_name = field.name;
-            const field_type = field.type;
+        const info = @typeInfo(Style).@"struct";
+        inline for (info.field_names, info.field_types) |field_name, field_type| {
+            const field_value = @field(style, field_name);
             switch (field_type) {
                 []const u8 => {
                     mutateDomElementStyleString(

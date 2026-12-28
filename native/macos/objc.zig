@@ -54,17 +54,17 @@ pub fn send(comptime R: type, target: id, selector: [:0]const u8, args: anytype)
     const f: *const fn () callconv(.c) void = if (uses_stret) &objc_msgSend_stret else &objc_msgSend;
     const s = sel(selector);
     const A = @TypeOf(args);
-    const fields = @typeInfo(A).@"struct".fields;
-    return switch (fields.len) {
+    const Args = @typeInfo(A).@"struct".field_types;
+    return switch (Args.len) {
         0 => @as(*const fn (id, Sel) callconv(.c) R, @ptrCast(f))(target, s),
-        1 => @as(*const fn (id, Sel, fields[0].type) callconv(.c) R, @ptrCast(f))(target, s, args[0]),
-        2 => @as(*const fn (id, Sel, fields[0].type, fields[1].type) callconv(.c) R, @ptrCast(f))(target, s, args[0], args[1]),
-        3 => @as(*const fn (id, Sel, fields[0].type, fields[1].type, fields[2].type) callconv(.c) R, @ptrCast(f))(target, s, args[0], args[1], args[2]),
-        4 => @as(*const fn (id, Sel, fields[0].type, fields[1].type, fields[2].type, fields[3].type) callconv(.c) R, @ptrCast(f))(target, s, args[0], args[1], args[2], args[3]),
-        5 => @as(*const fn (id, Sel, fields[0].type, fields[1].type, fields[2].type, fields[3].type, fields[4].type) callconv(.c) R, @ptrCast(f))(target, s, args[0], args[1], args[2], args[3], args[4]),
-        6 => @as(*const fn (id, Sel, fields[0].type, fields[1].type, fields[2].type, fields[3].type, fields[4].type, fields[5].type) callconv(.c) R, @ptrCast(f))(target, s, args[0], args[1], args[2], args[3], args[4], args[5]),
-        9 => @as(*const fn (id, Sel, fields[0].type, fields[1].type, fields[2].type, fields[3].type, fields[4].type, fields[5].type, fields[6].type, fields[7].type, fields[8].type) callconv(.c) R, @ptrCast(f))(target, s, args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7], args[8]),
-        10 => @as(*const fn (id, Sel, fields[0].type, fields[1].type, fields[2].type, fields[3].type, fields[4].type, fields[5].type, fields[6].type, fields[7].type, fields[8].type, fields[9].type) callconv(.c) R, @ptrCast(f))(target, s, args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7], args[8], args[9]),
+        1 => @as(*const fn (id, Sel, Args[0]) callconv(.c) R, @ptrCast(f))(target, s, args[0]),
+        2 => @as(*const fn (id, Sel, Args[0], Args[1]) callconv(.c) R, @ptrCast(f))(target, s, args[0], args[1]),
+        3 => @as(*const fn (id, Sel, Args[0], Args[1], Args[2]) callconv(.c) R, @ptrCast(f))(target, s, args[0], args[1], args[2]),
+        4 => @as(*const fn (id, Sel, Args[0], Args[1], Args[2], Args[3]) callconv(.c) R, @ptrCast(f))(target, s, args[0], args[1], args[2], args[3]),
+        5 => @as(*const fn (id, Sel, Args[0], Args[1], Args[2], Args[3], Args[4]) callconv(.c) R, @ptrCast(f))(target, s, args[0], args[1], args[2], args[3], args[4]),
+        6 => @as(*const fn (id, Sel, Args[0], Args[1], Args[2], Args[3], Args[4], Args[5]) callconv(.c) R, @ptrCast(f))(target, s, args[0], args[1], args[2], args[3], args[4], args[5]),
+        9 => @as(*const fn (id, Sel, Args[0], Args[1], Args[2], Args[3], Args[4], Args[5], Args[6], Args[7], Args[8]) callconv(.c) R, @ptrCast(f))(target, s, args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7], args[8]),
+        10 => @as(*const fn (id, Sel, Args[0], Args[1], Args[2], Args[3], Args[4], Args[5], Args[6], Args[7], Args[8], Args[9]) callconv(.c) R, @ptrCast(f))(target, s, args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7], args[8], args[9]),
         else => @compileError("send: unsupported number of arguments"),
     };
 }

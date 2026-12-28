@@ -11,8 +11,8 @@ const Vapor = @import("vapor");
 fn countFns(comptime nss: anytype) usize {
     var n: usize = 0;
     for (nss) |ns| {
-        for (@typeInfo(ns).@"struct".decls) |decl| {
-            if (@typeInfo(@TypeOf(@field(ns, decl.name))) == .@"fn") n += 1;
+        for (@typeInfo(ns).@"struct".decl_names) |name| {
+            if (@typeInfo(@TypeOf(@field(ns, name))) == .@"fn") n += 1;
         }
     }
     return n;
@@ -26,8 +26,8 @@ const bindings = blk: {
     var list: [countFns(namespaces)]*const anyopaque = undefined;
     var i: usize = 0;
     for (namespaces) |ns| {
-        for (@typeInfo(ns).@"struct".decls) |decl| {
-            const value = @field(ns, decl.name);
+        for (@typeInfo(ns).@"struct".decl_names) |name| {
+            const value = @field(ns, name);
             if (@typeInfo(@TypeOf(value)) == .@"fn") {
                 list[i] = @ptrCast(&value);
                 i += 1;

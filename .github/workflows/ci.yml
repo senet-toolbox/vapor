@@ -16,12 +16,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # Pinned deliberately: Vapor tracks Zig closely and 0.16 removed APIs the
+      # Pinned deliberately: Vapor tracks Zig closely and 0.17 removed APIs the
       # library uses. An unpinned "master" here would fail for reasons unrelated
       # to the change under test.
       - uses: mlugg/setup-zig@v2
         with:
-          version: 0.16.0
+          version: 0.17.0
 
       - name: Formatting
         run: zig fmt --check build.zig src tests native
@@ -49,8 +49,8 @@ jobs:
 
       # The shipping target, at the optimisation level that actually ships.
       # Bounds and safety behaviour differ here from Debug.
-      - name: Build for wasm32-wasi (ReleaseSmall)
-        run: zig build -Dtarget=wasm32-wasi -Doptimize=ReleaseSmall
+      - name: Build for wasm32-wasi (small)
+        run: zig build -Dtarget=wasm32-wasi -Doptimize=small
 
   # The AppKit host. Its tests drive real views in a window that is never
   # shown, and join `zig build test` only on a Mac.
@@ -60,12 +60,12 @@ jobs:
       - uses: actions/checkout@v4
       - uses: mlugg/setup-zig@v2
         with:
-          version: 0.16.0
+          version: 0.17.0
       - name: Tests
         run: zig build test
       # Undefined behaviour shows up in the modes apps ship.
-      - name: AppKit tests (ReleaseSmall)
-        run: zig build macos-test -Doptimize=ReleaseSmall
+      - name: AppKit tests (small)
+        run: zig build macos-test -Doptimize=small
       # An app that is a package of its own, through `addMacApp`.
       - name: Build an app as a Mac program
         working-directory: tests/browser/app
@@ -77,18 +77,23 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # ReleaseSmall is what apps ship; undefined behaviour shows up there.
-        optimize: [Debug, ReleaseSmall]
+        # Small is what apps ship; undefined behaviour shows up there.
+        optimize: [debug, small]
         # Client-rendered shell, and prerendered pages (the hydration path).
         static: [false, true]
+        dev: [false]
+        # `-Ddev`, Zig's own wasm backend.
+        include:
+          - { optimize: debug, static: false, dev: true }
+          - { optimize: debug, static: true, dev: true }
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: mlugg/setup-zig@v2
         with:
-          version: 0.16.0
+          version: 0.17.0
       - uses: actions/setup-node@v4
         with:
           node-version: 22
       - name: Browser tests
-        run: zig build browser-test -Dbrowser-optimize=${{ matrix.optimize }} -Dbrowser-static=${{ matrix.static }}
+        run: zig build browser-test -Dbrowser-optimize=${{ matrix.optimize }} -Dbrowser-static=${{ matrix.static }} -Dbrowser-dev=${{ matrix.dev }}

@@ -113,34 +113,34 @@ pub fn formData(evt: *Event, form_value: anytype) ?@typeInfo(@TypeOf(form_value)
         const obj = DynamicObject.finalizeObject(handle);
 
         var cloned_form: @typeInfo(@TypeOf(form_value)).pointer.child = form_value.*;
-        const fields = @typeInfo(@TypeOf(cloned_form)).@"struct".fields;
+        const info = @typeInfo(@TypeOf(cloned_form)).@"struct";
         if (obj.fields.items.len == 0) return null;
-        inline for (fields, 0..) |field, i| {
+        inline for (info.field_names, info.field_types, 0..) |field_name, FieldType, i| {
             if (i > obj.fields.items.len - 1) break;
             const obj_value = obj.fields.items[i].value;
 
-            switch (@typeInfo(field.type)) {
+            switch (@typeInfo(FieldType)) {
                 .pointer => |ptr| {
                     if (ptr.size == .slice) {
-                        @field(cloned_form, field.name) = obj_value.string;
+                        @field(cloned_form, field_name) = obj_value.string;
                     }
                 },
 
                 .int => {
                     if (obj_value == .string) {
-                        @field(cloned_form, field.name) = std.fmt.parseInt(field.type, obj_value.string, 10) catch |err| blk: {
-                            Vapor.report.err("Error parsing int field {s} value {s} {any}", .{ field.name, obj_value.string, err });
+                        @field(cloned_form, field_name) = std.fmt.parseInt(FieldType, obj_value.string, 10) catch |err| blk: {
+                            Vapor.report.err("Error parsing int field {s} value {s} {any}", .{ field_name, obj_value.string, err });
                             break :blk 0;
                         };
                     } else {
-                        @field(cloned_form, field.name) = @intCast(obj_value.int);
+                        @field(cloned_form, field_name) = @intCast(obj_value.int);
                         Vapor.report.err("WE NEED TO CHECK THIS SO THAT THE SIGNEDNESS IS OKAY", .{});
                     }
                 },
                 .@"struct" => {
-                    var section = @field(cloned_form, field.name);
-                    fillStruct(field.type, &section, obj);
-                    @field(cloned_form, field.name) = section;
+                    var section = @field(cloned_form, field_name);
+                    fillStruct(FieldType, &section, obj);
+                    @field(cloned_form, field_name) = section;
                 },
                 else => {
                     Vapor.report.err("Cannot set non string or int float types TYPE", .{});
@@ -154,58 +154,58 @@ pub fn formData(evt: *Event, form_value: anytype) ?@typeInfo(@TypeOf(form_value)
 
 /// Helper function to map a DynamicObject to a Zig struct type
 fn fillStruct(comptime T: type, cloned_form: *T, obj: *DynamicObject.DynamicObject) void {
-    const fields = @typeInfo(T).@"struct".fields;
+    const info = @typeInfo(T).@"struct";
 
     var index: usize = 0;
-    inline for (fields, 0..) |field, i| {
+    inline for (info.field_names, info.field_types, 0..) |field_name, FieldType, i| {
         // Safety check: ensure we don't out-of-bounds the dynamic object
         if (i >= obj.fields.items.len) break;
 
-        if (@typeInfo(field.type) == .@"struct") continue;
+        if (@typeInfo(FieldType) == .@"struct") continue;
 
         var obj_field: ?DynamicObject.Field = null;
         for (obj.fields.items, 0..) |item, j| {
             index = j;
-            if (std.mem.eql(u8, item.name, field.name)) {
+            if (std.mem.eql(u8, item.name, field_name)) {
                 obj_field = item;
             }
         }
 
         if (obj_field) |of| {
             const obj_value = of.value;
-            switch (@typeInfo(field.type)) {
+            switch (@typeInfo(FieldType)) {
                 .pointer => |ptr| {
                     if (ptr.size == .slice and ptr.child == u8) {
-                        @field(cloned_form, field.name) = obj_value.string;
+                        @field(cloned_form, field_name) = obj_value.string;
                     } else if (ptr.size == .slice and ptr.child == []const u8) {
-                        @field(cloned_form, field.name) = &.{obj_value.string};
+                        @field(cloned_form, field_name) = &.{obj_value.string};
                     }
                 },
                 .int => {
                     if (obj_value == .string) {
-                        @field(cloned_form, field.name) = std.fmt.parseInt(field.type, obj_value.string, 10) catch |err| blk: {
-                            Vapor.report.err("Error parsing int field {s} value {s} {any}", .{ field.name, obj_value.string, err });
+                        @field(cloned_form, field_name) = std.fmt.parseInt(FieldType, obj_value.string, 10) catch |err| blk: {
+                            Vapor.report.err("Error parsing int field {s} value {s} {any}", .{ field_name, obj_value.string, err });
                             break :blk 0;
                         };
                     } else {
                         // Added a safety check for signedness/bounds as requested
-                        @field(cloned_form, field.name) = @intCast(obj_value.int);
+                        @field(cloned_form, field_name) = @intCast(obj_value.int);
                     }
                 },
                 .float => {
                     // Handling floats since they are common in forms
-                    @field(cloned_form, field.name) = if (obj_value == .float) obj_value.float else 0;
+                    @field(cloned_form, field_name) = if (obj_value == .float) obj_value.float else 0;
                 },
                 .@"enum" => {
                     Vapor.report.info("Enum: {any}", .{obj_value});
                 },
                 .@"struct" => {},
                 else => {
-                    Vapor.report.err("Cannot set unsupported type for field {s}: {any}", .{ field.name, field.type });
+                    Vapor.report.err("Cannot set unsupported type for field {s}: {any}", .{ field_name, FieldType });
                 },
             }
         } else {
-            Vapor.report.warn("Field {s} not found in DynamicObject instead found {s}", .{ field.name, obj.fields.items[index].name });
+            Vapor.report.warn("Field {s} not found in DynamicObject instead found {s}", .{ field_name, obj.fields.items[index].name });
         }
     }
 }
@@ -345,7 +345,7 @@ pub const NativeData = struct {
 /// again. Each its own: a handler reads the key, then what was held with it.
 fn nativeString(value: []const u8) [*:0]u8 {
     if (value.len > 0) {
-        if (Vapor.arena(.frame).dupeZ(u8, value)) |copy| return copy.ptr else |_| {}
+        if (Vapor.arena(.frame).dupeSentinel(u8, value, 0)) |copy| return copy.ptr else |_| {}
     }
     const S = struct {
         var empty: [0:0]u8 = .{};
@@ -407,7 +407,7 @@ export fn registerAllListenerCallbacks() void {
 
                 const event_type_str = std.enums.tagName(Vapor.Types.EventType, handler.event_type) orelse unreachable;
                 var callback_id = hashKey(ui_node.uuid);
-                callback_id +%= @intFromEnum(handler.event_type);
+                callback_id +%= @backingInt(handler.event_type);
                 Wasm.createElementEventListener(ui_node.uuid.ptr, ui_node.uuid.len, event_type_str.ptr, event_type_str.len, callback_id);
             }
         }

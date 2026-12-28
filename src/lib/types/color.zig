@@ -185,6 +185,8 @@ pub const PackedColorMix = packed struct {
 pub const PackedColor = packed struct {
     has_token: bool = false,
     has_color: bool = false,
-    color: Rgba = undefined,
-    token: Thematic = undefined,
+    // Not `undefined`: these bits are hashed with the rest of a style, and
+    // Zig 0.17's own wasm backend mixes undefined ones into their neighbours.
+    color: Rgba = .{},
+    token: Thematic = .{ .token = @field(ThemeTokens, @typeInfo(ThemeTokens).@"enum".field_names[0]) },
 };

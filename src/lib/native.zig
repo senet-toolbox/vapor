@@ -208,10 +208,11 @@ pub fn resolveColor(color: types.PackedColor) ?types.Rgba {
     const theme = currentTheme() orelse return null;
     const wanted = @tagName(color.token.token);
     const Colors = @TypeOf(theme.theme);
-    inline for (@typeInfo(Colors).@"struct".fields) |field| {
-        if (field.type == types.Color and std.mem.eql(u8, field.name, wanted)) {
+    const info = @typeInfo(Colors).@"struct";
+    inline for (info.field_names, info.field_types) |field_name, FieldType| {
+        if (FieldType == types.Color and std.mem.eql(u8, field_name, wanted)) {
             // As in the CSS variables, a theme's own colours are literals.
-            const found = switch (@field(theme.theme, field.name)) {
+            const found = switch (@field(theme.theme, field_name)) {
                 .Literal => |literal| literal,
                 .Thematic => return null,
             };
@@ -242,7 +243,7 @@ pub fn dispatch(node: *UINode, event_type: types.EventType, data: Event.NativeDa
         if (handler.event_type != event_type) continue;
         Event.native_data = data;
         defer Event.native_data = .{};
-        var event: Event = .{ .id = Vapor.hashKey(node.uuid) +% @intFromEnum(event_type), .type = event_type };
+        var event: Event = .{ .id = Vapor.hashKey(node.uuid) +% @backingInt(event_type), .type = event_type };
         handler.call(&event);
         if (Vapor.mode == .atomic and node.cycle and event_type != .pointermove and event_type != .scroll) Vapor.cycle();
         return true;
@@ -332,7 +333,7 @@ pub const History = struct {
             const path = self.current();
             if (path.len == 0) return error.NoPageVisited;
             const route = if (std.mem.eql(u8, path, "/"))
-                try Vapor.allocator_global.dupeZ(u8, "/root")
+                try Vapor.allocator_global.dupeSentinel(u8, "/root", 0)
             else
                 try std.fmt.allocPrintSentinel(Vapor.allocator_global, "/root{s}", .{path}, 0);
             // renderCycle owns the route from here and frees it later.

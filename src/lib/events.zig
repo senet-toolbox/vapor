@@ -39,7 +39,7 @@ pub const ArgsProto = *const fn (*Action) []const u8;
 /// `std.meta.ArgsTuple(Fn)`, or an empty tuple for functions without parameters.
 pub fn ArgsTuple(comptime Fn: type) type {
     const out = std.meta.ArgsTuple(Fn);
-    return if (std.meta.fields(out).len == 0) @TypeOf(.{}) else out;
+    return if (@typeInfo(out).@"struct".field_names.len == 0) @TypeOf(.{}) else out;
 }
 
 pub const ErasedEventCallback = struct {
@@ -90,7 +90,7 @@ pub const ErasedEventCallback = struct {
 };
 
 pub export fn dispatchEvent(event_type_int: u32, callback_id: u32) void {
-    const event_type: Vapor.EventType = @enumFromInt(event_type_int);
+    const event_type: Vapor.EventType = @fromBackingInt(@intCast(event_type_int));
 
     var event = Event{
         .id = callback_id,
@@ -113,10 +113,10 @@ pub export fn dispatchEvent(event_type_int: u32, callback_id: u32) void {
 /// the hash is basied on depth ect, while id is user diefined so we must hash the id
 pub export fn dispatchNodeEvent(ui_node: *UINode, event_type_int: u32) void {
     const handlers = ui_node.event_handlers orelse return;
-    const event_type: Vapor.EventType = @enumFromInt(event_type_int);
+    const event_type: Vapor.EventType = @fromBackingInt(@intCast(event_type_int));
 
     var type_onid = Vapor.hashKey(ui_node.uuid);
-    type_onid +%= @intFromEnum(event_type);
+    type_onid +%= @backingInt(event_type);
     var event = Event{
         .id = type_onid,
         .type = event_type,
@@ -281,7 +281,7 @@ pub export fn dropElementListener(id: u32) void {
 /// Unlike `.onEvent` handlers, it does not rerender the page.
 pub export fn dispatchElementListener(event_type_int: u32, id: u32) void {
     const erased = Vapor.element_listeners.get(id) orelse return;
-    var event = Event{ .id = id, .type = @enumFromInt(event_type_int) };
+    var event = Event{ .id = id, .type = @fromBackingInt(@intCast(event_type_int)) };
     // The closure may remove the listener while it runs: `call` has copied
     // its arguments out by then.
     erased.call(&event);

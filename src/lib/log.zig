@@ -49,7 +49,7 @@ pub fn printRaw(level: LogLevel, msg: []const u8) void {
     const full = std.fmt.allocPrint(Vapor.allocator_global, "[%c{s}%c] {s}", .{ level.label(), msg }) catch return;
     defer Vapor.allocator_global.free(full);
     const style = level.color();
-    Vapor.consoleLogWasm(@intFromEnum(level), full.ptr, full.len, style.ptr, style.len);
+    Vapor.consoleLogWasm(@backingInt(level), full.ptr, full.len, style.ptr, style.len);
 }
 
 /// Logs an error with its source location (`@src()`), unless logging is off.
@@ -95,8 +95,8 @@ pub fn alert(comptime fmt: []const u8, args: anytype) void {
 /// Release builds that optimize for size or speed drop them, so a shipped
 /// app carries none of their messages.
 pub const vapor_reports = switch (@import("builtin").mode) {
-    .Debug, .ReleaseSafe => true,
-    .ReleaseSmall, .ReleaseFast => false,
+    .debug, .safe => true,
+    .small, .fast => false,
 };
 
 /// A `std.Options.logFn` that sends `std.log` to the browser console, and to
