@@ -28,6 +28,9 @@ version and are listed with a migration note.
 - In that window, requests carry the `Origin` a browser would send from a page
   at `base_url`, and a size that is NaN or infinite is ignored, as in CSS.
   `.zIndex` lifts a menu over what comes after its parent too.
+- In that window, `.shadow`, `.layer` (dots, grids, lines and gradients) and
+  dashed borders are drawn, `.layout` places an icon in its box, and texts have
+  the size the page template's `font-size-adjust` gives them.
 - Sizes for rows and columns that needed `.inlineStyle` too:
   `.width(.growFrom(240))` (CSS `flex: 1 1 240px`), `.growShare(2, 220)`
   (`flex: 2 1 220px`) and `.growFromContent` (`flex: 1 1 auto`), with

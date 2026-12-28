@@ -95,6 +95,9 @@ pub const Text = struct {
     letter_spacing: f32 = 0,
     /// In pixels; null is `default_line_height` of the font size.
     line_height: ?f32 = null,
+    /// Whether the size is that of its small letters, as the page template
+    /// sets it for texts: fonts that look larger are drawn smaller.
+    size_adjusted: bool = false,
     /// Ends in "…" when it does not fit.
     ellipsis: bool = false,
     underline: bool = false,
@@ -106,17 +109,54 @@ pub const Text = struct {
     pub const Spaces = enum { collapse, keep_lines, keep };
     /// Of the font size, as the page template sets it.
     pub const default_line_height = 1.5;
+    /// How high small letters are, of the font size, when it is adjusted.
+    pub const adjusted_height = 0.5;
 
     pub fn lineHeight(self: Text) f32 {
         return self.line_height orelse self.size * default_line_height;
     }
 };
 
+pub const Shadow = struct {
+    inset: bool = false,
+    x: f32 = 0,
+    y: f32 = 0,
+    blur: f32 = 0,
+    spread: f32 = 0,
+    color: Rgba = .{ .a = 0 },
+};
+
+/// A pattern or gradient over the background colour.
+pub const Layer = union(enum) {
+    none,
+    dots: struct { radius: f32, spacing: f32, color: Rgba },
+    grid: struct { size: f32, thickness: f32, color: Rgba },
+    /// Across the direction of a CSS angle.
+    lines: struct { angle: f32, thickness: f32, spacing: f32, color: Rgba },
+    gradient: Gradient,
+};
+
+pub const Gradient = struct {
+    radial: bool = false,
+    towards: union(enum) {
+        /// A CSS angle: 0 is up, 90 to the right.
+        angle: f32,
+        /// The top right corner, or else the top left.
+        corner: bool,
+    } = .{ .angle = 180 },
+    colors: [8]Rgba = @splat(.{}),
+    count: u8 = 0,
+};
+
 /// What is painted behind an element's children.
 pub const Box = struct {
     background: ?Rgba = null,
+    /// The first is on top.
+    layers: [4]Layer = @splat(.none),
+    shadows: [4]Shadow = @splat(.{}),
     border: layout.Edges = .{},
     border_color: Rgba = .{},
+    dashed: bool = false,
     /// Top left, top right, bottom right, bottom left.
     radius: [4]f32 = @splat(0),
     opacity: f32 = 1,
@@ -303,10 +343,13 @@ fn elementDefaults(node: *const UINode, parent: Parent, out: *Resolved) void {
             const scales = [_]f32{ 2, 1.5, 1.17, 1, 0.83, 0.67 };
             const level = std.math.clamp(node.level orelse 1, 1, scales.len);
             out.text.size = parent.text.size * scales[level - 1];
+            out.text.size_adjusted = true;
             out.text.weight = 700;
         },
         .Code => out.text.family = "monospace",
+        .Text, .TextFmt, .TextField => out.text.size_adjusted = true,
         .TextArea => {
+            out.text.size_adjusted = true;
             // Its text is as typed, whatever the text around it.
             out.text.spaces = .keep;
             out.text.nowrap = false;
@@ -345,6 +388,10 @@ fn edges(sides: anytype) layout.Edges {
 
 fn applyVisual(visual: *const Types.PackedVisual, out: *Resolved) void {
     if (lib.Native.resolveColor(visual.background)) |color| out.box.background = color;
+    if (visual.background_layers.len > 0) applyLayers(visual.background_layers, &out.box);
+    if (visual.packed_layers.items_ptr > 0) applyLayers(visual.packed_layers, &out.box);
+    if (visual.new_shadow > 0) applyShadow(visual.new_shadow, &out.box);
+    if (visual.border_style != .default) out.box.dashed = visual.border_style == .dashed;
     if (lib.Native.resolveColor(visual.text_color)) |color| out.text.color = color;
     if (lib.Native.resolveColor(visual.fill)) |color| out.fill = color;
     if (lib.Native.resolveColor(visual.stroke)) |color| out.stroke = color;
@@ -404,6 +451,78 @@ fn applyVisual(visual: *const Types.PackedVisual, out: *Resolved) void {
     }
     if (visual.has_opacity) out.box.opacity = visual.opacity;
     if (visual.cursor != .default) out.box.pointer = visual.cursor == .pointer;
+}
+
+fn applyShadow(handle: u32, box: *Box) void {
+    const from = lib.shadows.get(handle) orelse return;
+    box.shadows = @splat(.{});
+    for (&box.shadows, from.layers) |*to, maybe| {
+        const shadow = maybe orelse continue;
+        to.* = .{
+            .inset = shadow.inset,
+            .x = @floatFromInt(shadow.x),
+            .y = @floatFromInt(shadow.y),
+            .blur = @floatFromInt(shadow.blur),
+            // The style compiler leaves out a spread below 0.
+            .spread = @floatFromInt(@max(0, shadow.spread)),
+            .color = lib.Native.resolveColor(switch (shadow.color) {
+                .Literal => |color| .{ .has_color = true, .color = color },
+                .Thematic => |token| .{ .has_token = true, .token = token },
+            }) orelse .{ .a = 0 },
+        };
+    }
+}
+
+fn applyLayers(handle: Types.PackedLayers, box: *Box) void {
+    const from = lib.packed_layers.get(handle.items_ptr) orelse return;
+    box.layers = @splat(.none);
+    for (from[0..@min(from.len, box.layers.len)], 0..) |layer, i| box.layers[i] = layerOf(layer);
+}
+
+fn layerOf(layer: Types.PackedLayer) Layer {
+    const none: Rgba = .{ .a = 0 };
+    switch (layer) {
+        .Dot => |dots| return .{ .dots = .{
+            .radius = dots.radius,
+            .spacing = @floatFromInt(dots.spacing),
+            .color = lib.Native.resolveColor(dots.packed_color) orelse none,
+        } },
+        .Grid => |grid| return .{ .grid = .{
+            .size = @floatFromInt(grid.size),
+            .thickness = @floatFromInt(grid.thickness),
+            .color = lib.Native.resolveColor(grid.packed_color) orelse none,
+        } },
+        .Lines => |lines| return .{ .lines = .{
+            .angle = switch (lines.direction) {
+                .horizontal => 0,
+                .vertical => 90,
+                .diagonal_up => -45,
+                .diagonal_down => 45,
+            },
+            .thickness = @floatFromInt(lines.thickness),
+            .spacing = @floatFromInt(lines.spacing),
+            .color = lib.Native.resolveColor(lines.color) orelse none,
+        } },
+        .Gradient => |gradient| {
+            if (gradient.type == .none) return .none;
+            var out: Gradient = .{ .radial = gradient.type == .radial };
+            out.towards = switch (gradient.direction.type) {
+                .to_top => .{ .angle = 0 },
+                .to_right => .{ .angle = 90 },
+                .none, .to_bottom => .{ .angle = 180 },
+                .to_left => .{ .angle = 270 },
+                .to_top_right => .{ .corner = true },
+                .to_top_left => .{ .corner = false },
+                .angle => .{ .angle = if (areNumbers(.{gradient.direction.angle})) gradient.direction.angle else 180 },
+            };
+            const colors = lib.packed_colors.get(gradient.colors_ptr) orelse return .none;
+            for (colors[0..@min(colors.len, out.colors.len)], 0..) |color, i| {
+                out.colors[i] = lib.Native.resolveColor(color) orelse none;
+                out.count += 1;
+            }
+            return .{ .gradient = out };
+        },
+    }
 }
 
 /// `is_override`: `from` changes a layout applied before, for a screen size,

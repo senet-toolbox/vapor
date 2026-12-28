@@ -781,3 +781,152 @@ test "an open menu lies over the layer that closes it, wherever the list is scro
     try expect(!is_open);
     try expectEqual(trigger.y, (try ui.frame("trigger")).y);
 }
+
+const red: Vapor.Types.Color = .hex("#FF0000");
+const blue: Vapor.Types.Color = .hex("#0000FF");
+const Shadow = Vapor.Types.Shadow;
+
+fn paintedPage() void {
+    Vapor.Stack().width(.px(300)).layout(.top_left).padding(.all(20)).spacing(20).children({
+        // Nothing of the box itself: its shadow is not seen through it.
+        Vapor.Box().id("card").size(.squarePx(40)).shadow(.card(red)).children({});
+        Vapor.Box().id("clipped").size(.squarePx(40)).scroll(.scrollY()).shadow(Shadow.init().dropSpread(0, 0, 0, 5, red)).children({});
+        Vapor.Box().id("blurred").size(.squarePx(40)).shadow(Shadow.init().drop(0, 0, 10, red)).children({});
+        Vapor.Box().id("inset").size(.squarePx(40)).background(blue).shadow(Shadow.init().inset(0, -4, red)).children({});
+        Vapor.Box().id("lifted").size(.squarePx(40)).background(blue).hover(.{ .new_shadow = Shadow.init().drop(8, 8, 0, red) }).children({});
+        Vapor.Box().id("dots").size(.squarePx(36)).layer(.dot(3, 12, red)).children({});
+        Vapor.Box().id("rows").size(.squarePx(40)).layer(.line(4, 10, .horizontal, red)).children({});
+        Vapor.Box().id("slanted").size(.squarePx(40)).layer(.line(10, 20, .diagonal_up, red)).children({});
+        Vapor.Box().id("faded").size(.squarePx(40)).layer(.gradient(.linear, .to_right, &.{ red, blue })).children({});
+        Vapor.Box().id("dashed").size(.squarePx(40)).border(.sharp(.all(4), red)).borderStyle(.dashed).children({});
+    });
+}
+
+/// How red the window is against the page's white: 0, to about 0.7, as the
+/// screen's red is another one than the page's.
+fn redness(element: []const u8, x: f32, y: f32) !f32 {
+    const frame = try ui.frame(element);
+    const color = try ui.colorAt(frame.x + x, frame.y + y);
+    return color.a * (1 - @as(f32, @floatFromInt(color.g)) / 255);
+}
+
+fn expectRed(is_red: bool, element: []const u8, x: f32, y: f32) !void {
+    const found = try redness(element, x, y);
+    if (if (is_red) found > 0.6 else found < 0.1) return;
+    std.debug.print("{s} at {d}, {d}: {d:.2} red, wanted {}\n", .{ element, x, y, found, is_red });
+    return error.WrongColor;
+}
+
+test "shadows, patterns and dashes are painted as in CSS" {
+    try macos.start(.{ .height = 800, .init = struct {
+        fn f() void {
+            Vapor.init(.{});
+            Vapor.setGlobalStyleVariables(.{ .themes = &.{.{ .name = "light", .theme = Theme.Light, .default = true }} });
+            Vapor.Page(.{ .route = "/" }, paintedPage, null);
+        }
+    }.f });
+    defer macos.stop();
+
+    // 4 to the right and down, and not under the box.
+    try expectRed(true, "card", 42, 20);
+    try expectRed(true, "card", 20, 42);
+    try expectRed(false, "card", 20, 20);
+    try expectRed(false, "card", 42, 1);
+    try expectRed(false, "card", 46, 20);
+    // What it cuts off is what is in it.
+    try expectRed(true, "clipped", 43, 20);
+    try expectRed(true, "clipped", -3, 20);
+    try expectRed(false, "clipped", 47, 20);
+
+    const near = try redness("blurred", 41, 20);
+    const far = try redness("blurred", 46, 20);
+    try expect(near > 0.15 and near < 0.5);
+    try expect(far > 0.01 and far < near / 2);
+    try expectRed(false, "blurred", 20, 20);
+
+    const edge = try ui.frame("inset");
+    try expect((try ui.colorAt(edge.x + 20, edge.y + 38)).r > 200);
+    try expect((try ui.colorAt(edge.x + 20, edge.y + 34)).r < 100);
+
+    try expectRed(false, "lifted", 45, 20);
+    try ui.setHovered("lifted", true);
+    try expectRed(true, "lifted", 45, 20);
+    try ui.setHovered("lifted", false);
+    try expectRed(false, "lifted", 45, 20);
+
+    // One is in the middle, when there is an odd number.
+    try expectRed(true, "dots", 18, 18);
+    try expectRed(true, "dots", 6, 6);
+    try expectRed(false, "dots", 12, 12);
+
+    // From the bottom up.
+    try expectRed(true, "rows", 20, 38);
+    try expectRed(false, "rows", 20, 32);
+    try expectRed(true, "rows", 20, 28);
+    // Up to the right, from the bottom right corner.
+    try expectRed(true, "slanted", 37, 37);
+    try expectRed(true, "slanted", 36, 38);
+    try expectRed(false, "slanted", 29, 29);
+    try expectRed(false, "slanted", 24, 34);
+
+    const faded = try ui.frame("faded");
+    const start = try ui.colorAt(faded.x + 1, faded.y + 20);
+    const end = try ui.colorAt(faded.x + 38, faded.y + 20);
+    try expect(start.r > 200 and start.b < 100);
+    try expect(end.b > 200 and end.r < 100);
+
+    // 8 on, 8 off, and a dash in each corner.
+    try expectRed(true, "dashed", 2, 2);
+    try expectRed(false, "dashed", 12, 2);
+    try expectRed(true, "dashed", 20, 2);
+    try expectRed(true, "dashed", 38, 38);
+    try expectRed(false, "dashed", 20, 20);
+}
+
+fn adjustedPage() void {
+    Vapor.Stack().layout(.top_left).children({
+        Text("xxxxxxxxxxxxxxxxxxxx").id("text").font(20, 400, null).end();
+        Vapor.Code("xxxxxxxxxxxxxxxxxxxx").id("span").fontFamily("sans-serif").font(20, 400, null).end();
+        Vapor.Icon(.{ .web = "bi bi-house" }).id("small").font(20, null, null).background(blue).end();
+        Vapor.Icon(.{ .web = "bi bi-house" }).id("middle").font(20, null, red).layout(.center).size(.squarePx(100)).end();
+    });
+}
+
+/// The first and last row, or column, of `element` with something red.
+fn redPart(element: []const u8, down: bool) ![2]f32 {
+    const frame = try ui.frame(element);
+    var first: ?f32 = null;
+    var last: f32 = 0;
+    var at: f32 = 0;
+    while (at < 100) : (at += 2) {
+        var across: f32 = 0;
+        const is_red = while (across < 100) : (across += 2) {
+            const color = try ui.colorAt(frame.x + if (down) across else at, frame.y + if (down) at else across);
+            if (color.a > 0.5 and color.r > 200 and color.g < 120) break true;
+        } else false;
+        if (!is_red) continue;
+        if (first == null) first = at;
+        last = at;
+    }
+    return .{ first orelse return error.NothingRed, last };
+}
+
+test "texts are sized by their small letters, and an icon is in the middle of its box" {
+    try macos.start(.{ .init = struct {
+        fn f() void {
+            Vapor.init(.{});
+            Vapor.Page(.{ .route = "/" }, adjustedPage, null);
+        }
+    }.f, .icon_css = "@font-face{font-family:\"Menlo\"}.bi-house::before{content:\"\\48\"}" });
+    defer macos.stop();
+    // San Francisco's are a little over half its size.
+    const text = try ui.frame("text");
+    const span = try ui.frame("span");
+    try expect(text.w < span.w * 0.98 and text.w > span.w * 0.85);
+    try expectEqual(span.h, text.h);
+
+    for ([_]bool{ true, false }) |down| {
+        const part = try redPart("middle", down);
+        try std.testing.expectApproxEqAbs(50, (part[0] + part[1]) / 2, 6);
+    }
+}

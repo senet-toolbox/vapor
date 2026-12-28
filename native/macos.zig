@@ -21,6 +21,10 @@ const style = @import("style.zig");
 const objc = @import("macos/objc.zig");
 const services = @import("macos/services.zig");
 const Icons = @import("icons.zig").Icons;
+const painting = @import("macos/paint.zig");
+const rectOf = painting.rectOf;
+const nsColor = painting.nsColor;
+const roundedPath = painting.roundedPath;
 const svg = @import("svg.zig");
 
 const lib = Vapor.lib;
@@ -87,6 +91,9 @@ const Entry = struct {
     /// The VaporView painting its box. Its children go in `inner`'s document
     /// when it scrolls.
     view: id,
+    /// A view behind it with the shadows around the box.
+    shadow: ?id = null,
+    shadowed: ?Shadowed = null,
     /// An NSScrollView, or a text field.
     inner: ?id = null,
     /// The scroll view's document: a VaporView without an entry, or the
@@ -123,6 +130,7 @@ const Entry = struct {
     destroy: u32 = 0,
 
     const Painted = struct { box: style.Box, text: ?style.Text };
+    const Shadowed = struct { shadows: [4]style.Shadow, radius: [4]f32, w: f32, h: f32 };
 
     fn container(self: *const Entry) id {
         return self.document orelse self.view;
@@ -613,6 +621,7 @@ fn remove(entry: *Entry) void {
     if (entry.undo) |undo| objc.release(undo);
     if (entry.attributed) |attributed| objc.release(attributed);
     if (entry.image) |image| objc.release(image);
+    dropShadow(entry);
     send(void, entry.view, "removeFromSuperview", .{});
     objc.release(entry.view);
     gpa.free(entry.text);
@@ -686,6 +695,7 @@ fn place(arena: std.mem.Allocator, entry: *Entry, overlays: *std.ArrayList(*Entr
         entry.scaled = transform.scales();
         send(void, entry.view, "setBoundsSize:", .{objc.Size{ .width = frame.w, .height = frame.h }});
     }
+    placeShadow(entry, shown);
     paint(entry);
     if (entry.kind == .field) placeField(entry);
     if (entry.kind == .area) placeArea(entry);
@@ -748,21 +758,80 @@ fn place(arena: std.mem.Allocator, entry: *Entry, overlays: *std.ArrayList(*Entr
     setSubviews(entry.container(), children.items);
 }
 
-/// Makes `children` the subviews of `parent`, back to front, touching nothing
-/// when they already are: a field being typed in keeps its focus.
+/// Makes `children`, each over its shadow, the subviews of `parent`, back to
+/// front, touching nothing when they already are: a field being typed in keeps
+/// its focus.
 fn setSubviews(parent: id, children: []const *Entry) void {
     const current = send(id, parent, "subviews", .{});
     const count = send(usize, current, "count", .{});
+    const views = send(id, objc.class("NSMutableArray"), "arrayWithCapacity:", .{children.len});
+    for (children) |child| {
+        if (child.shadow) |shadow| send(void, views, "addObject:", .{shadow});
+        send(void, views, "addObject:", .{child.view});
+    }
     // The scroll view of a scrolling box is not one of its children, and that
     // box's children are in the document.
-    if (count == children.len) {
-        for (children, 0..) |child, i| {
-            if (send(id, current, "objectAtIndex:", .{i}) != child.view) break;
+    const wanted = send(usize, views, "count", .{});
+    if (count == wanted) {
+        for (0..wanted) |i| {
+            if (send(id, current, "objectAtIndex:", .{i}) != send(id, views, "objectAtIndex:", .{i})) break;
         } else return;
     }
-    const views = send(id, objc.class("NSMutableArray"), "arrayWithCapacity:", .{children.len});
-    for (children) |child| send(void, views, "addObject:", .{child.view});
     send(void, parent, "setSubviews:", .{views});
+}
+
+/// Gives the entry, shown at `at`, the view its outer shadows are drawn in. Its
+/// own would cut them off at its edges.
+fn placeShadow(entry: *Entry, at: layout.Rect) void {
+    const box = &entry.resolved.box;
+    const reach = painting.shadowReach(box) orelse return dropShadow(entry);
+    const view = entry.shadow orelse made: {
+        const class = objc.subclass("VaporShadowView", "NSView", &.{
+            .{ .name = "isFlipped", .implementation = &alwaysYes, .types = "B@:" },
+            .{ .name = "hitTest:", .implementation = &hitNothing, .types = "@@:{CGPoint=dd}" },
+            .{ .name = "drawRect:", .implementation = &drawShadowView, .types = "v@:{CGRect={CGPoint=dd}{CGSize=dd}}" },
+        });
+        const view = send(id, class, "new", .{});
+        host.by_view.put(gpa, @intFromPtr(view), entry) catch {
+            objc.release(view);
+            return;
+        };
+        send(void, view, "setWantsLayer:", .{objc.yes});
+        send(void, view, "setAccessibilityElement:", .{objc.no});
+        entry.shadow = view;
+        entry.shadowed = null;
+        break :made view;
+    };
+    const frame = entry.box.frame;
+    const x = reach * entry.resolved.transform.scale_x;
+    const y = reach * entry.resolved.transform.scale_y;
+    setFrame(view, .{ .x = at.x - x, .y = at.y - y, .w = at.w + 2 * x, .h = at.h + 2 * y });
+    send(void, view, "setBoundsSize:", .{objc.Size{ .width = frame.w + 2 * reach, .height = frame.h + 2 * reach }});
+    send(void, view, "setAlphaValue:", .{@as(f64, box.opacity)});
+    const wanted: Entry.Shadowed = .{ .shadows = box.shadows, .radius = box.radius, .w = frame.w, .h = frame.h };
+    if (entry.shadowed) |shadowed| if (std.meta.eql(shadowed, wanted)) return;
+    entry.shadowed = wanted;
+    send(void, view, "setNeedsDisplay:", .{objc.yes});
+}
+
+fn dropShadow(entry: *Entry) void {
+    const view = entry.shadow orelse return;
+    entry.shadow = null;
+    entry.shadowed = null;
+    _ = host.by_view.remove(@intFromPtr(view));
+    send(void, view, "removeFromSuperview", .{});
+    objc.release(view);
+}
+
+fn hitNothing(_: id, _: objc.Sel, _: objc.Point) callconv(.c) ?id {
+    return null;
+}
+
+fn drawShadowView(view: id, _: objc.Sel, _: objc.Rect) callconv(.c) void {
+    const entry = entryOf(view) orelse return;
+    const reach = painting.shadowReach(&entry.resolved.box) orelse return;
+    const frame = entry.box.frame;
+    painting.drawShadows(view, &entry.resolved.box, reach, frame.w, frame.h);
 }
 
 fn setFrame(view: id, frame: layout.Rect) void {
@@ -927,8 +996,17 @@ fn number(value: f64) id {
     return send(id, objc.class("NSNumber"), "numberWithDouble:", .{value});
 }
 
-/// The first installed font of the CSS family list, else the system's.
+/// The text's font, in the size it is drawn at.
 fn fontOf(text: style.Text) id {
+    const font = familyFont(text);
+    if (!text.size_adjusted) return font;
+    const height = send(f64, font, "xHeight", .{}) / @max(1, text.size);
+    if (height <= 0) return font;
+    return send(id, font, "fontWithSize:", .{text.size * style.Text.adjusted_height / height});
+}
+
+/// The first installed font of the CSS family list, else the system's.
+fn familyFont(text: style.Text) id {
     const NSFont = objc.class("NSFont");
     const size: f64 = text.size;
     const weight = systemWeight(text.weight);
@@ -1137,6 +1215,23 @@ fn narrowestImage(context: *anyopaque) f32 {
     return if (entry.drawing) |drawing| drawing.width orelse 0 else 0;
 }
 
+/// Where the only child of a flex box is, in shares of the room it leaves.
+fn alignmentOf(entry: *const Entry) [2]f32 {
+    if (!entry.resolved.is_flex) return .{ 0, 0 };
+    const box = entry.resolved.layout;
+    const along: f32 = switch (box.justify) {
+        .start, .between => 0,
+        .center, .evenly => 0.5,
+        .end => 1,
+    };
+    const across: f32 = switch (box.align_items) {
+        .start, .stretch => 0,
+        .center => 0.5,
+        .end => 1,
+    };
+    return if (box.direction == .row) .{ along, across } else .{ across, along };
+}
+
 fn drawImage(entry: *const Entry, area: layout.Rect) void {
     const image = entry.image orelse return;
     const drawing = entry.drawing orelse return;
@@ -1146,22 +1241,9 @@ fn drawImage(entry: *const Entry, area: layout.Rect) void {
         const size = drawingSize(entry, area.w);
         into.w = size.w;
         into.h = size.h;
-        const box = entry.resolved.layout;
-        if (entry.resolved.is_flex) {
-            const row = box.direction == .row;
-            const along: f32 = switch (box.justify) {
-                .start, .between => 0,
-                .center, .evenly => 0.5,
-                .end => 1,
-            };
-            const across: f32 = switch (box.align_items) {
-                .start, .stretch => 0,
-                .center => 0.5,
-                .end => 1,
-            };
-            into.x += (area.w - size.w) * (if (row) along else across);
-            into.y += (area.h - size.h) * (if (row) across else along);
-        }
+        const share = alignmentOf(entry);
+        into.x += (area.w - size.w) * share[0];
+        into.y += (area.h - size.h) * share[1];
     }
     const natural = send(objc.Size, image, "size", .{});
     const w: f32 = @floatCast(natural.width);
@@ -2264,71 +2346,13 @@ fn alwaysYesWith(_: id, _: objc.Sel, _: ?id) callconv(.c) objc.BOOL {
     return objc.yes;
 }
 
-fn rectOf(x: f64, y: f64, w: f64, h: f64) objc.Rect {
-    return .{ .origin = .{ .x = x, .y = y }, .size = .{ .width = w, .height = h } };
-}
-
-/// An alpha past 1 is 1, as in CSS: themes write `.rgba(0, 0, 0, 255)`, which
-/// AppKit would draw almost clear.
-fn nsColor(color: Rgba) id {
-    return send(id, objc.class("NSColor"), "colorWithSRGBRed:green:blue:alpha:", .{
-        @as(f64, @floatFromInt(color.r)) / 255, @as(f64, @floatFromInt(color.g)) / 255, @as(f64, @floatFromInt(color.b)) / 255, @as(f64, std.math.clamp(color.a, 0, 1)),
-    });
-}
-
-/// A rectangle with rounded corners: top left, top right, bottom right,
-/// bottom left.
-fn roundedPath(x: f64, y: f64, w: f64, h: f64, radius: [4]f32) id {
-    const path = send(id, objc.class("NSBezierPath"), "bezierPath", .{});
-    // As in CSS, corners too large for the box shrink together.
-    var fit: f64 = 1;
-    const sides = [_]struct { f64, f64 }{
-        .{ w, radius[0] + radius[1] }, .{ h, radius[1] + radius[2] },
-        .{ w, radius[2] + radius[3] }, .{ h, radius[3] + radius[0] },
-    };
-    for (sides) |side| if (side[1] > side[0]) {
-        fit = @min(fit, side[0] / side[1]);
-    };
-    const corners = [_]objc.Point{ .{ .x = x, .y = y }, .{ .x = x + w, .y = y }, .{ .x = x + w, .y = y + h }, .{ .x = x, .y = y + h } };
-    send(void, path, "moveToPoint:", .{objc.Point{ .x = x + radius[0] * fit, .y = y }});
-    for (1..5) |i| {
-        const corner = corners[i % 4];
-        const next = corners[(i + 1) % 4];
-        send(void, path, "appendBezierPathWithArcFromPoint:toPoint:radius:", .{ corner, next, radius[i % 4] * fit });
-    }
-    send(void, path, "closePath", .{});
-    return path;
-}
-
 fn drawRect(view: id, _: objc.Sel, _: objc.Rect) callconv(.c) void {
     const entry = entryOf(view) orelse return;
     const box = entry.resolved.box;
     const bounds = send(objc.Rect, view, "bounds", .{});
     const size = bounds.size;
-    if (box.background) |color| if (color.a > 0) {
-        send(void, nsColor(color), "set", .{});
-        send(void, roundedPath(0, 0, size.width, size.height, box.radius), "fill", .{});
-    };
-
+    painting.drawBox(view, &box, size.width, size.height);
     const border = box.border;
-    if (border.top + border.right + border.bottom + border.left > 0 and box.border_color.a > 0) {
-        // Between the outer edge and the same shape inside the border.
-        const path = roundedPath(0, 0, size.width, size.height, box.radius);
-        const inner_w = size.width - border.left - border.right;
-        const inner_h = size.height - border.top - border.bottom;
-        if (inner_w > 0 and inner_h > 0) {
-            const inner_radius = [4]f32{
-                @max(0, box.radius[0] - @max(border.left, border.top)),
-                @max(0, box.radius[1] - @max(border.right, border.top)),
-                @max(0, box.radius[2] - @max(border.right, border.bottom)),
-                @max(0, box.radius[3] - @max(border.left, border.bottom)),
-            };
-            send(void, path, "appendBezierPath:", .{roundedPath(border.left, border.top, inner_w, inner_h, inner_radius)});
-            send(void, path, "setWindingRule:", .{@as(usize, 1)});
-        }
-        send(void, nsColor(box.border_color), "set", .{});
-        send(void, path, "fill", .{});
-    }
 
     if (entry.kind == .image) {
         const padding = entry.resolved.layout.padding;
@@ -2346,12 +2370,15 @@ fn drawRect(view: id, _: objc.Sel, _: objc.Rect) callconv(.c) void {
     const attributed = entry.attributed orelse return;
     const padding = entry.resolved.layout.padding;
     const width: f32 = @floatCast(size.width - padding.left - padding.right - border.left - border.right);
+    const height: f32 = @floatCast(size.height - padding.top - padding.bottom - border.top - border.bottom);
+    const share = alignmentOf(entry);
+    const taken: layout.Size = if (share[0] + share[1] > 0) measureText(entry, width) else .{};
     const area = rectOf(
-        padding.left + border.left,
-        padding.top + border.top,
+        padding.left + border.left + (width - taken.w) * share[0],
+        padding.top + border.top + (height - taken.h) * share[1],
         // Not cut off when it may not wrap.
         if (entry.resolved.text.nowrap and !entry.resolved.text.ellipsis) 1e7 else if (entry.resolved.text.ellipsis) width else wrapWidth(entry, width),
-        size.height - padding.top - padding.bottom - border.top - border.bottom,
+        height,
     );
     const options = uses_line_fragment_origin | (if (entry.resolved.text.ellipsis) truncates_last_line else 0);
     send(void, attributed, "drawWithRect:options:context:", .{ area, options, @as(?id, null) });
