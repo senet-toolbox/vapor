@@ -90,6 +90,9 @@ pub fn attributeOf(node: *const UINode, name: []const u8) ?[]const u8 {
 /// The running host; null in the browser, in tests and while prerendering.
 pub var host: ?Host = null;
 
+/// What the app gave `setFonts`.
+pub var fonts: ?Vapor.Fonts.Fonts = null;
+
 const max_themes = 8;
 var themes: [max_themes]types.ThemeDefinition = undefined;
 var theme_count: usize = 0;

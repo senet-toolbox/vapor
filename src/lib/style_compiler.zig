@@ -836,7 +836,26 @@ pub fn setGlobalStyleVariables(catalog: Catalog) void {
     }
     const len: usize = writer.pos;
     global_buffer[len] = 0;
-    global_style = global_buffer[0..len];
+    theme_style = global_buffer[0..len];
+    joinGlobalStyle();
+}
+
+var theme_style: []const u8 = "";
+var font_style: []const u8 = "";
+
+/// For `setFonts`. `css` must last as long as the app.
+pub fn setFontStyle(css: []const u8) void {
+    font_style = css;
+    joinGlobalStyle();
+}
+
+fn joinGlobalStyle() void {
+    global_style = theme_style;
+    if (font_style.len == 0) return;
+    global_style = std.mem.concat(Vapor.persist.arena(), u8, &.{ theme_style, font_style }) catch |err| {
+        Vapor.report.err("The app's fonts are left out: {t}", .{err});
+        return;
+    };
 }
 
 pub var animations_str: []const u8 = "";

@@ -41,6 +41,10 @@ version and are listed with a migration note.
   `visibility` change it without a render, as a tooltip that follows the mouse
   does. An `Svg` with only a `viewBox` fills its parent, and its texts have the
   page's font.
+- `Vapor.setFonts` lists the app's fonts, the body's and the icons', once for the
+  site and the Mac window: no `@font-face`, Google Fonts or icon stylesheet in
+  template.html. An `IconTokens` with a field `letter` names an icon by its
+  letter in the icon font. `files` of `addMacApp` takes folders.
 - In that window, the element under the mouse is looked up at each move, as in a
   browser. One left quickly could stay hovered, and one under another was
   hovered too.

@@ -27,6 +27,30 @@ const Face = struct {
 /// What was found for "family/weight", null for a family that is not there.
 var found: std.StringHashMapUnmanaged(?Face) = .empty;
 
+/// What the app calls a family whose files have another name.
+var renamed: std.StringHashMapUnmanaged([]const u8) = .empty;
+
+/// Has `find` take `family` for the one its files call `own`.
+pub fn rename(gpa: std.mem.Allocator, family: []const u8, own: []const u8) !void {
+    if (std.ascii.eqlIgnoreCase(family, own) or renamed.contains(family)) return;
+    const name = try gpa.dupe(u8, own);
+    errdefer gpa.free(name);
+    const key = try gpa.dupe(u8, family);
+    errdefer gpa.free(key);
+    try renamed.put(gpa, key, name);
+}
+
+/// The weights the app gives its files, by their PostScript names. As in a
+/// browser these count, not the file's own: Barlow's Thin says it is 250.
+var weights: std.StringHashMapUnmanaged(u16) = .empty;
+
+pub fn setWeight(gpa: std.mem.Allocator, face: []const u8, weight: u16) !void {
+    if (weights.contains(face)) return;
+    const key = try gpa.dupe(u8, face);
+    errdefer gpa.free(key);
+    try weights.put(gpa, key, weight);
+}
+
 /// The font of `family` nearest to a CSS weight; null if there is no such
 /// family.
 pub fn find(gpa: std.mem.Allocator, family: []const u8, weight: u16, italic: bool, size: f64) ?id {
@@ -61,12 +85,23 @@ pub fn reset(gpa: std.mem.Allocator) void {
     }
     found.deinit(gpa);
     found = .empty;
+    var names = renamed.iterator();
+    while (names.next()) |entry| {
+        gpa.free(entry.key_ptr.*);
+        gpa.free(entry.value_ptr.*);
+    }
+    renamed.deinit(gpa);
+    var faces = weights.keyIterator();
+    while (faces.next()) |key| gpa.free(key.*);
+    weights.deinit(gpa);
+    weights = .empty;
+    renamed = .empty;
 }
 
 fn choose(family: []const u8, weight: u16, italic: bool) ?Face {
     const manager = send(id, objc.class("NSFontManager"), "sharedFontManager", .{});
     // For each: its name, its style, AppKit's weight, its traits.
-    const members = send(?id, manager, "availableMembersOfFontFamily:", .{objc.string(family)}) orelse return null;
+    const members = send(?id, manager, "availableMembersOfFontFamily:", .{objc.string(renamed.get(family) orelse family)}) orelse return null;
     var best: ?Face = null;
     var best_rank: u32 = std.math.maxInt(u32);
     for (0..send(usize, members, "count", .{})) |i| {
@@ -75,6 +110,7 @@ fn choose(family: []const u8, weight: u16, italic: bool) ?Face {
         const font = named(name, 12) orelse continue;
         const traits = send(usize, at(member, 3), "unsignedIntegerValue", .{});
         const range = weightsOf(font) orelse fixed: {
+            if (weights.get(objc.utf8Of(name))) |given| break :fixed [2]f64{ @floatFromInt(given), @floatFromInt(given) };
             const own: f64 = cssWeight(font) orelse if (traits & is_bold != 0) 700 else 400;
             break :fixed [2]f64{ own, own };
         };

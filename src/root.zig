@@ -135,6 +135,8 @@ pub const Style = types.Style;
 pub const Types = types;
 pub const ThemeDefinition = Types.ThemeDefinition;
 pub const setGlobalStyleVariables = lib.setGlobalStyleVariables;
+pub const setFonts = lib.Fonts.setFonts;
+pub const Font = lib.Fonts.Font;
 /// Adds raw CSS to the page's stylesheet.
 pub const injectCSS = @import("lib/CSSGenerator.zig").injectCSS;
 pub const hexToRgba = lib.hexToRgba;
@@ -347,4 +349,5 @@ test {
     _ = @import("lib/components.zig");
     _ = @import("lib/text_field.zig");
     _ = @import("lib/navigation.zig");
+    _ = lib.Fonts;
 }

@@ -48,6 +48,7 @@ const modules = .{
     @import("lib/element.zig"),
     @import("lib/Event.zig"),
     @import("lib/fetch.zig"),
+    @import("lib/fonts.zig"),
     @import("lib/FrameAllocator.zig"),
     @import("lib/hash_style.zig"),
     @import("lib/key.zig"),

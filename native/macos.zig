@@ -286,7 +286,7 @@ fn open(options: Options, shown: bool) !void {
         .icon_arena = .init(std.heap.page_allocator),
         .scratch = .init(std.heap.page_allocator),
     };
-    for (options.fonts) |font| services.addFont(font);
+    for (options.fonts) |font| _ = services.addFont(font);
     if (options.icon_css) |css| host.icons = try Icons.parse(host.icon_arena.allocator(), css);
     services.start(.{ .base_url = options.base_url, .system_clipboard = shown });
     Native.host = .{
@@ -304,13 +304,31 @@ fn open(options: Options, shown: bool) !void {
     const size = contentSize();
     lib.browser_width = size.w;
     lib.browser_height = size.h;
+    Native.fonts = null;
     options.init();
+    if (Native.fonts) |*list| addFonts(list);
     if (shown) {
         if (Native.restoreTheme(services.systemIsDark())) |name| if (options.themeRestored) |tell| tell(name);
     }
     trackPointer(content);
     try host.history.push(options.path);
     try render();
+}
+
+/// Makes the files of the app's `setFonts` available.
+fn addFonts(list: *const Vapor.lib.Fonts.Fonts) void {
+    if (list.body) |family| host.font_family = family;
+    for (list.files) |font| {
+        const file = for (host.files) |file| {
+            if (std.mem.eql(u8, file.path, font.src)) break file;
+        } else {
+            log.err("the font \"{s}\" is not in the app; add it or its folder to `files` of addMacApp in build.zig", .{font.src});
+            continue;
+        };
+        const own = services.addFont(file.data) orelse continue;
+        fonts.rename(gpa, font.family, own.family) catch {};
+        if (font.max_weight == null) fonts.setWeight(gpa, own.face, font.weight) catch {};
+    }
 }
 
 /// Closes the window `start` opened.
@@ -595,6 +613,11 @@ fn iconLetter(entry: *Entry) []const u8 {
     text.family = host.icons.family;
     text.weight = 400;
     text.italic = false;
+    if (Native.attributeOf(entry.node, Vapor.lib.Fonts.icon_attribute)) |letter| {
+        text.family = if (Native.fonts) |list| list.icons else null;
+        if (text.family == null) reportOnce("icons", "icons with a letter need `icons` in Vapor.setFonts", .{});
+        return letter;
+    }
     if (host.icons.find(classes)) |letter| return letter;
     if (host.icons.letters.count() == 0) {
         reportOnce("icons", "icons need the icon font's stylesheet and font file (icon_css and fonts), e.g. for \"{s}\"", .{classes});

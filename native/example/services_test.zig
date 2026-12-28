@@ -510,6 +510,43 @@ const Follower = struct {
     }
 };
 
+test "the app's font list" {
+    const S = struct {
+        fn start() void {
+            Vapor.init(.{});
+            Vapor.setFonts(.{
+                .files = &.{
+                    .{ .family = "Squares", .src = "/assets/squares.woff2" },
+                    // The weights here count, not the 400 its file has.
+                    .{ .family = "Squares", .src = "/assets/squares-other.woff2", .weight = 200 },
+                },
+                .body = "Squares, sans-serif",
+                .icons = "Squares",
+            });
+            Vapor.Page(.{ .route = "/" }, show, null);
+        }
+        fn show() void {
+            Vapor.Row().children({
+                Text("AAAA").id("body").font(20, null, null).end();
+                Text("AAAA").id("light").font(20, 100, null).end();
+                Vapor.Icon(.{ .letter = "\u{f425}" }).id("letter").font(20, null, .hex("#ff0000")).end();
+                Vapor.Box().id("red").size(.squarePx(10)).background(.hex("#ff0000")).children({});
+            });
+        }
+    };
+    try macos.start(.{ .init = S.start, .files = &.{
+        .{ .path = "/assets/squares.woff2", .data = @embedFile("squares.woff2") },
+        .{ .path = "/assets/squares-other.woff2", .data = @embedFile("squares-other.woff2") },
+    } });
+    defer macos.stop();
+    // The file calls itself "Vapor Test Squares".
+    try expectEqualStrings("VaporTestSquares-Regular", try ui.fontName("body"));
+    try expectEqualStrings("VaporTestSquares-Other", try ui.fontName("light"));
+    try expectEqual(80, (try ui.frame("body")).w);
+    try expectEqual(20, (try ui.frame("letter")).w);
+    try expectColor("red", "letter", 0.5, 0.5);
+}
+
 test "an element follows the mouse without a render" {
     Follower.shown = false;
     try macos.start(.{ .init = struct {

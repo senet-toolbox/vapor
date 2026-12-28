@@ -175,23 +175,33 @@ pub fn systemIsDark() bool {
 extern "c" fn CGDataProviderCreateWithCFData(data: id) ?id;
 extern "c" fn CGFontCreateWithDataProvider(provider: id) ?id;
 extern "c" fn CTFontManagerRegisterGraphicsFont(font: id, failure: ?*?id) bool;
+extern "c" fn CTFontCreateWithGraphicsFont(font: id, size: f64, matrix: ?*const anyopaque, attributes: ?id) ?id;
 
 /// Makes the font in `file` (TTF, OTF, WOFF or WOFF2) available to this app
-/// by its family name. `file` must live as long as the app.
-pub fn addFont(file: []const u8) void {
-    const pool = objc.poolPush();
-    defer objc.poolPop(pool);
+/// by its family name. Null for one that cannot be read.
+/// `file` must live as long as the app, and the caller has the pool the names
+/// are in.
+pub fn addFont(file: []const u8) ?FontNames {
     const data = send(id, objc.class("NSData"), "dataWithBytesNoCopy:length:freeWhenDone:", .{ @as(*const anyopaque, file.ptr), file.len, objc.no });
-    const provider = CGDataProviderCreateWithCFData(data) orelse return;
+    const provider = CGDataProviderCreateWithCFData(data) orelse return null;
     defer objc.release(provider);
     const font = CGFontCreateWithDataProvider(provider) orelse {
         log.err("one of the app's fonts cannot be read", .{});
-        return;
+        return null;
     };
     defer objc.release(font);
     // Fails for a font that is there already, which is fine.
     _ = CTFontManagerRegisterGraphicsFont(font, null);
+    const made = CTFontCreateWithGraphicsFont(font, 12, null, null) orelse return null;
+    defer objc.release(made);
+    return .{
+        .family = objc.utf8Of(send(?id, made, "familyName", .{}) orelse return null),
+        .face = objc.utf8Of(send(?id, made, "fontName", .{}) orelse return null),
+    };
 }
+
+/// What a font file calls itself; `face` is the PostScript name.
+pub const FontNames = struct { family: []const u8, face: []const u8 };
 
 // ── HTTP ────────────────────────────────────────────────────────────────────
 

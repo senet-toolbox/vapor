@@ -78,6 +78,7 @@ pub fn build(b: *std.Build) void {
         .config = b.path("src/config.zig"),
         .theme = b.path("src/Theme.zig"),
         .optimize = optimize,
+        .files = &.{"assets"},
         .imports = &.{.{ .name = "keystone", .from = .{ .package = "vapor" } }},
     });
 

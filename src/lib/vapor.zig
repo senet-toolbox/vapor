@@ -56,6 +56,7 @@ const StyleCompiler = @import("style_compiler.zig");
 const utils = @import("utils.zig");
 const getAriaLabel = utils.getAriaLabel;
 pub const setGlobalStyleVariables = @import("style_compiler.zig").setGlobalStyleVariables;
+pub const Fonts = @import("fonts.zig");
 
 pub const Component = fn (void) void;
 

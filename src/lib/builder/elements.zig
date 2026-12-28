@@ -402,9 +402,15 @@ pub fn Graphic(options: struct { src: []const u8 }) Self {
     return Self{ ._elem_type = .Graphic, ._href = options.src, ._ui_node = ui_node, ._returns_close = false };
 }
 
-/// An icon from your app's `IconTokens`.
+/// An icon from your app's `IconTokens`. With a `letter` it is that letter of
+/// the icon font given to `Vapor.setFonts`; otherwise its `web` is the class
+/// that the icon font's own stylesheet knows it by.
 pub fn Icon(token: IconTokens) Self {
     const ui_node = Components.createNode(.{ .state_type = Self._state_type, .elem_type = .Icon, .can_have_children = false });
+    if (@hasField(IconTokens, "letter")) if (token.letter) |letter| {
+        const icon: Self = .{ ._elem_type = .Icon, ._href = "", ._ui_node = ui_node, ._returns_close = false };
+        return icon.attribute(Vapor.Fonts.icon_attribute, letter);
+    };
     return Self{ ._elem_type = .Icon, ._href = token.web orelse "", ._ui_node = ui_node, ._returns_close = false };
 }
 

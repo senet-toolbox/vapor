@@ -16,6 +16,12 @@ const Link = Vapor.Link;
 
 pub export fn init() void {
     Vapor.init(.{});
+    // Two letters, both a square: "A" and U+F425.
+    Vapor.setFonts(.{
+        .files = &.{.{ .family = "Squares", .src = "/assets/fonts/squares.woff2" }},
+        .body = "Squares, sans-serif",
+        .icons = "Squares",
+    });
     // The test server records what is posted here.
     Vapor.reportErrors(.{ .url = "/errors/report", .release = "browser-test", .environment = "test" });
     Vapor.Page(.{ .route = "/" }, home, null);
@@ -55,6 +61,7 @@ pub export fn init() void {
     Vapor.Page(.{ .route = "/once" }, oncePage, null);
     Vapor.Page(.{ .route = "/aria" }, ariaPage, null);
     Vapor.Page(.{ .route = "/attrs" }, attrsPage, null);
+    Vapor.Page(.{ .route = "/fonts" }, fontsPage, null);
     Vapor.Page(.{ .route = "/collapse" }, collapsePage, null);
     Vapor.Page(.{ .route = "/focus-any" }, focusAnyPage, null);
     Vapor.Page(.{ .route = "/timeout" }, timeoutPage, null);
@@ -865,6 +872,23 @@ var attrs_on = true;
 
 fn toggleAttrs() void {
     attrs_on = !attrs_on;
+}
+
+var other_icon = false;
+
+fn swapIcon() void {
+    other_icon = !other_icon;
+}
+
+fn fontsPage() void {
+    Vapor.Stack().layout(.top_left).children({
+        Text("AAAA").id("fonts-body").fontSize(20).end();
+        Text("AAAA").id("fonts-other").fontSize(20).fontFamily("monospace").end();
+        Vapor.Icon(if (other_icon) .none else .square).id("fonts-icon").font(20, 700, null).end();
+        Button(swapIcon, .{}).id("fonts-swap").children({
+            Text("Swap").end();
+        });
+    });
 }
 
 fn attrsPage() void {

@@ -412,7 +412,7 @@ pub const MacAppOptions = struct {
     theme: std.Build.LazyPath,
     optimize: std.builtin.OptimizeMode,
     /// Font files (TTF, OTF, WOFF or WOFF2) to build into the app, for
-    /// `.fontFamily` and icons.
+    /// `.fontFamily` and icons. Not needed for those in `Vapor.setFonts`.
     fonts: []const std.Build.LazyPath = &.{},
     /// The `font-family` of the body in the app's template.html, such as
     /// "Barlow, sans-serif": for texts that name none. Null is the system font.
@@ -420,8 +420,9 @@ pub const MacAppOptions = struct {
     /// The stylesheet of the app's icon font, e.g. bootstrap-icons.css. The
     /// font itself goes in `fonts`.
     icon_css: ?std.Build.LazyPath = null,
-    /// Files of the app to build in for `Graphic`, such as "assets/logo.svg".
-    /// It finds them as on the site, under "/assets/logo.svg".
+    /// Files of the app to build in, or folders of them, for `Graphic` and
+    /// `Vapor.setFonts`: "assets/logo.svg", "assets/fonts". They are found as on
+    /// the site, under "/assets/logo.svg".
     files: []const []const u8 = &.{},
     /// What `Vapor.fetch` of a path, such as "/api/users", is sent to. A site
     /// sends it to where it came from, and an app comes from nowhere. Servers
@@ -540,7 +541,8 @@ pub fn addMacApp(b: *std.Build, options: MacAppOptions) ?MacApp {
     for (options.fonts, 0..) |_, i| source.appendSlice(b.allocator, b.fmt("    @embedFile(\"font{d}\"),\n", .{i})) catch @panic("OOM");
     var file_paths: std.ArrayList(u8) = .empty;
     var file_data: std.ArrayList(u8) = .empty;
-    for (options.files, 0..) |file, i| {
+    const files = appFiles(b, options.files);
+    for (files, 0..) |file, i| {
         file_paths.appendSlice(b.allocator, b.fmt("    \"/{f}\",\n", .{std.zig.fmtString(file)})) catch @panic("OOM");
         file_data.appendSlice(b.allocator, b.fmt("    @embedFile(\"file{d}\"),\n", .{i})) catch @panic("OOM");
     }
@@ -554,7 +556,7 @@ pub fn addMacApp(b: *std.Build, options: MacAppOptions) ?MacApp {
         \\{s}}};
         \\
     , .{ if (options.icon_css == null) "null" else "@embedFile(\"icon_css\")", source.items, file_paths.items, file_data.items })) });
-    for (options.files, 0..) |file, i| assets.addAnonymousImport(b.fmt("file{d}", .{i}), .{ .root_source_file = b.path(file) });
+    for (files, 0..) |file, i| assets.addAnonymousImport(b.fmt("file{d}", .{i}), .{ .root_source_file = b.path(file) });
     if (options.icon_css) |css| assets.addAnonymousImport("icon_css", .{ .root_source_file = css });
     for (options.fonts, 0..) |font, i| assets.addAnonymousImport(b.fmt("font{d}", .{i}), .{ .root_source_file = font });
 
@@ -579,6 +581,34 @@ pub fn addMacApp(b: *std.Build, options: MacAppOptions) ?MacApp {
     build_step.dependOn(&install.step);
     run_step.dependOn(&b.addRunArtifact(exe).step);
     return .{ .exe = exe, .app = app, .vapor = vapor, .dependency = dependency };
+}
+
+/// `paths`, with what is in a folder instead of the folder.
+fn appFiles(b: *std.Build, paths: []const []const u8) []const []const u8 {
+    const io = b.graph.io;
+    var out: std.ArrayList([]const u8) = .empty;
+    for (paths) |path| {
+        var folder = b.build_root.handle.openDir(io, path, .{ .iterate = true }) catch {
+            // A file, or missing, which building it says.
+            out.append(b.allocator, path) catch @panic("OOM");
+            continue;
+        };
+        defer folder.close(io);
+        var walker = folder.walk(b.allocator) catch @panic("OOM");
+        defer walker.deinit();
+        const start = out.items.len;
+        while (walker.next(io) catch |err| std.debug.panic("addMacApp: cannot read {s}: {t}", .{ path, err })) |entry| {
+            if (entry.kind != .file or entry.basename[0] == '.') continue;
+            out.append(b.allocator, b.fmt("{s}/{s}", .{ std.mem.trimEnd(u8, path, "/"), entry.path })) catch @panic("OOM");
+        }
+        // The order of a folder is not always the same, and the build's should be.
+        std.mem.sort([]const u8, out.items[start..], {}, struct {
+            fn before(_: void, a: []const u8, c: []const u8) bool {
+                return std.mem.lessThan(u8, a, c);
+            }
+        }.before);
+    }
+    return out.items;
 }
 
 /// `zig build macos-example` runs native/example in a window; its tests join

@@ -97,8 +97,12 @@ The two modules are small:
 pub const IconTokens = struct {
     web: ?[]const u8 = null,
     svg: ?[]const u8 = null,
+    letter: ?[]const u8 = null,
 
-    pub const search = IconTokens{ .web = "bi bi-search", .svg = "<svg …</svg>" };
+    // The icon's letter in the icon font given to `Vapor.setFonts`.
+    pub const search = IconTokens{ .letter = "\u{f52a}" };
+    // Or the class the icon font's own stylesheet, in template.html, has for it.
+    pub const house = IconTokens{ .web = "bi bi-house" };
 };
 ```
 
@@ -504,6 +508,35 @@ page as HTML for snapshots. The test module needs `link_libc = true`. Layout,
 CSS, `fetch`, timers and the hooks the runtime runs on the DOM (`onMount`,
 `onDestroy`, `onLayout`) need a browser and are not simulated.
 
+## Fonts and icons
+
+List the app's fonts once, in `init`, after `Vapor.init`. The site and a Mac
+window both use the list, so template.html needs no `@font-face`, Google Fonts or
+icon stylesheet:
+
+```zig
+Vapor.setFonts(.{
+    // For texts without a `.fontFamily`.
+    .body = "Inter, sans-serif",
+    // The font of icons with a `letter`.
+    .icons = "bootstrap-icons",
+    .files = &.{
+        // A variable font has all its weights in one file.
+        .{ .family = "Inter", .src = "/assets/fonts/Inter.woff2", .weight = 100, .max_weight = 900 },
+        .{ .family = "Barlow", .src = "/assets/fonts/Barlow-Bold.woff2", .weight = 700 },
+        .{ .family = "bootstrap-icons", .src = "/assets/fonts/bootstrap-icons.woff2" },
+    },
+});
+```
+
+A browser loads a file when a text first uses it, and shows the next font of
+the family until then. To have one from the start, add `<link rel="preload"
+as="font" type="font/woff2" href="/assets/fonts/Inter.woff2" crossorigin>` to
+template.html.
+
+An app that keeps its icon font's stylesheet, with `.web` classes, gives a Mac
+window that and the font as `icon_css` and `fonts` of `addMacApp`.
+
 ## Running in a Mac window
 
 Experimental. The module `vapor-macos` shows your pages with AppKit views
@@ -542,16 +575,9 @@ the web build are made for wasm, so the Mac app gets its own:
 What a page gets from `template.html` and the server, a window needs to be told:
 
 ```zig
-    // Fonts for `.fontFamily` and icons: TTF, OTF, WOFF or WOFF2.
-    // A site can take them from Google Fonts; a window needs the files, one for
-    // each weight the app uses, or a variable font.
-    .fonts = &.{ b.path("assets/fonts/bootstrap-icons.woff2"), b.path("assets/fonts/Inter.ttf") },
-    // The `font-family` of the body, for texts without a `.fontFamily`.
-    .font_family = "Inter, sans-serif",
-    // The icon font's stylesheet, which says what letter "bi bi-house" is.
-    .icon_css = b.path("assets/css/bootstrap-icons.css"),
-    // What `Graphic(.{ .src = "/assets/logo.svg" })` shows.
-    .files = &.{"assets/logo.svg"},
+    // Files and folders to build in: the fonts of `Vapor.setFonts` (see "Fonts
+    // and icons"), and what `Graphic(.{ .src = "/assets/logo.svg" })` shows.
+    .files = &.{ "assets/fonts", "assets/logo.svg" },
     // Where `Vapor.fetch("/api/users", ...)` goes. The app's requests carry the
     // `Origin` of a page there, which a server may ask for.
     .base_url = "https://example.com",

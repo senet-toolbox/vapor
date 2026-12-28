@@ -692,6 +692,26 @@ const tests = {
     await p.waitFor(`${attr("data-only-on")} === "yes"`, "the conditional attribute to come back");
   },
 
+  async "setFonts loads the app's fonts, the body's and the icons'"(p) {
+    await p.goto("/fonts");
+    const width = (id) => `document.getElementById("${id}")?.getBoundingClientRect().width`;
+    // Every letter of the test font is as wide as it is high.
+    await p.waitFor(`${width("fonts-body")} === 80`, "the body's font");
+    assert(await p.evaluate(`${width("fonts-other")} < 80`), "a text with a font of its own keeps it");
+    const icon = (what) => `getComputedStyle(document.getElementById("fonts-icon"), "::before").${what}`;
+    assertEqual(await p.evaluate(icon("content")), '"\uf425"', "the icon's letter");
+    assertEqual(await p.evaluate(icon("fontFamily")), "Squares", "the icon font");
+    assertEqual(await p.evaluate(width("fonts-icon")), 20, "the icon's width");
+    if (staticMode) {
+      const html = await p.evaluate(`fetch("/fonts").then((r) => r.text())`);
+      assert(html.includes('data-icon="\uf425"'), "the prerendered page has the icon");
+      const css = await p.evaluate(`fetch("/static/style_variables.css").then((r) => r.text())`);
+      assert(css.includes("@font-face"), "the prerendered page has the fonts");
+    }
+    await p.click("fonts-swap");
+    await p.waitFor(`${icon("content")} === '"A"'`, "the other icon");
+  },
+
   async "Collapse opens to its content's height and shuts, moving only itself"(p) {
     await p.goto("/collapse");
     const box = (id) => `document.getElementById(${JSON.stringify(id)}).getBoundingClientRect()`;
