@@ -446,5 +446,8 @@ pub fn listStyle(self: *const Self, value: types.ListStyle) Self {
 pub fn style(self: *const Self, style_ptr: *const Vapor.Style) Self {
     var n = self.*;
     n._style = style_ptr;
+    if (n._direction_is_default) {
+        if (style_ptr.direction) |value| return n.direction(value);
+    }
     return n;
 }

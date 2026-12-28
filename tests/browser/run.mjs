@@ -500,6 +500,12 @@ const tests = {
     const [, cTop, cRight] = await box("sec-c");
     const [dLeft, dTop] = await box("sec-d");
     assertEqual([dLeft - cRight, dTop - cTop], [6, 0], "#sec-d's gap beside #sec-c, and its offset");
+    // A row in its .style was ignored, and its children were stacked.
+    const [, eTop, eRight] = await box("sec-e");
+    const [fLeft, fTop] = await box("sec-f");
+    assertEqual([fLeft - eRight, fTop - eTop], [6, 0], "#sec-f's gap beside #sec-e, and its offset");
+    const [, , , gBottom] = await box("sec-g");
+    assertEqual((await box("sec-h"))[1] - gBottom, 0, "#sec-h's gap below #sec-g");
   },
 
   async "a min or max width or height sits beside the width or height"(p) {

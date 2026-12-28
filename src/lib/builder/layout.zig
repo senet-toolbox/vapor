@@ -355,6 +355,7 @@ pub fn columns(self: *const Self, column_count: u8) *const Self {
 pub fn direction(self: *const Self, value: types.Direction) Self {
     var n = self.*;
     n._direction = value;
+    n._direction_is_default = false;
     self._ui_node.?.direction = value;
     return n;
 }

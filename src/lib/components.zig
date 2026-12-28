@@ -353,6 +353,8 @@ pub const ComponentBuilder = struct {
     _interactive: ?types.Interactive = null,
     _transition: ?types.Transition = null,
     _direction: ?types.Direction = null,
+    /// `_direction` is the element's own, for a direction in `.style` to replace.
+    _direction_is_default: bool = false,
     _list_style: ?types.ListStyle = null,
     _class: ?[]const u8 = null,
     _scroll: ?types.Scroll = null,

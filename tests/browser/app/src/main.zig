@@ -306,6 +306,15 @@ fn sectionPage() void {
             Box().id("sec-c").size(.hw(.px(10), .px(40))).end();
             Box().id("sec-d").size(.hw(.px(10), .px(40))).end();
         });
+        // Also when its style asks for one; a chained direction goes first.
+        Vapor.Section().id("sec-style-row").style(&.{ .direction = .row, .child_gap = 6 }).children({
+            Box().id("sec-e").size(.hw(.px(10), .px(40))).end();
+            Box().id("sec-f").size(.hw(.px(10), .px(40))).end();
+        });
+        Vapor.Section().id("sec-chained").direction(.column).style(&.{ .direction = .row }).children({
+            Box().id("sec-g").size(.hw(.px(10), .px(40))).end();
+            Box().id("sec-h").size(.hw(.px(10), .px(40))).end();
+        });
     });
 }
 

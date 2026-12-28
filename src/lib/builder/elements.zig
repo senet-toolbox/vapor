@@ -131,7 +131,7 @@ pub fn Section() Self {
         @panic("vapor: Could not add component to lifecycle");
     };
     ui_node.direction = .column;
-    return Self{ ._ui_node = ui_node, ._elem_type = .Intersection, ._direction = .column, ._returns_close = true };
+    return Self{ ._ui_node = ui_node, ._elem_type = .Intersection, ._direction = .column, ._direction_is_default = true, ._returns_close = true };
 }
 
 /// `<ul>`. Put `ListItem`s in it.
