@@ -50,6 +50,7 @@ pub const Transform = struct {
     /// As CSS does, each step happens within the ones before it.
     fn set(self: *Transform, from: Types.PackedTransform) void {
         self.* = .{ .origin = self.origin };
+        if (!areNumbers(.{ from.trans_x, from.trans_y, from.scale_size })) return;
         for (lib.packed_transforms.get(from.type_ptr) orelse return) |step| switch (step) {
             .none => {},
             .translateX => switch (from.size_type) {
@@ -142,6 +143,12 @@ pub const Resolved = struct {
     has_hover: bool = false,
     /// Whether its children are laid out by flexbox; if not it is a block.
     is_flex: bool = false,
+
+    /// Whether a z-index inside it counts only inside it: whether it makes a
+    /// CSS stacking context.
+    pub fn isolates(self: *const Resolved) bool {
+        return self.z_index != 0 or self.overlay or self.box.opacity < 1 or !std.meta.eql(self.transform, .{ .origin = self.transform.origin });
+    }
 };
 
 /// What a node takes from the element around it.
@@ -372,8 +379,8 @@ fn applyVisual(visual: *const Types.PackedVisual, out: *Resolved) void {
         out.text.narrower_than_words = visual.overflow_wrap == .anywhere;
     }
     if (visual.text_transform != .default) out.text.transform = visual.text_transform;
-    if (visual.has_letter_spacing) out.text.letter_spacing = visual.letter_spacing;
-    if (visual.has_line_height) out.text.line_height = visual.line_height;
+    if (visual.has_letter_spacing and areNumbers(.{visual.letter_spacing})) out.text.letter_spacing = visual.letter_spacing;
+    if (visual.has_line_height and areNumbers(.{visual.line_height})) out.text.line_height = visual.line_height;
     if (visual.ellipsis != .none) {
         out.text.ellipsis = true;
         out.text.nowrap = true;
@@ -467,7 +474,17 @@ fn isSet(sizing: Types.Sizing) bool {
     return sizing.type != .none and sizing.type != .grow;
 }
 
+/// Whether none of `values` is NaN or infinite, as a width shared by 0 columns
+/// is. CSS ignores a declaration with such a number, and AppKit traps on one.
+pub fn areNumbers(values: anytype) bool {
+    inline for (values) |value| {
+        if (!std.math.isFinite(value)) return false;
+    }
+    return true;
+}
+
 fn bound(from: Types.Bound) ?layout.Length {
+    if (!areNumbers(.{from.value})) return null;
     return switch (from.unit) {
         .none => null,
         .px => .{ .px = from.value },
@@ -487,6 +504,7 @@ fn applySize(
     const min = if (axis == .row) &style.min_width else &style.min_height;
     const max = if (axis == .row) &style.max_width else &style.max_height;
     const from = sizing.size;
+    if (!areNumbers(.{ from.min, from.max, from.preferred })) return;
     switch (sizing.type) {
         .none, .auto, .top, .bottom, .left, .right => {},
         .fit => length.* = .fit,
@@ -574,6 +592,7 @@ fn applyPosition(from: *const Types.PackedPosition, out: *Resolved) void {
 }
 
 fn offset(from: Types.Pos) layout.Length {
+    if (!areNumbers(.{from.value})) return .auto;
     return switch (from.type) {
         .fixed => .{ .px = from.value },
         .percent => .{ .percent = from.value },

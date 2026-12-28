@@ -5,6 +5,7 @@
 const std = @import("std");
 const Vapor = @import("vapor");
 const objc = @import("objc.zig");
+const originOf = @import("../origin.zig").originOf;
 
 const lib = Vapor.lib;
 const Native = lib.Native;
@@ -239,6 +240,15 @@ pub fn fetch(request_id: u32, url: []const u8, request: *const Fetch.Options) vo
         send(void, made, "setHTTPBody:", .{send(id, objc.class("NSData"), "dataWithBytes:length:", .{ @as(*const anyopaque, body.ptr), body.len })});
         // What a browser says of a string; macOS would call it a form.
         setHeader(made, "Content-Type", "text/plain;charset=UTF-8");
+    }
+    if (options.base_url) |base| {
+        var ours: [512]u8 = undefined;
+        var theirs: [512]u8 = undefined;
+        if (originOf(&ours, base)) |origin| {
+            const asked = originOf(&theirs, objc.utf8Of(send(id, target, "absoluteString", .{})));
+            const same = asked != null and std.mem.eql(u8, origin, asked.?);
+            if (request.method != .GET or !same) setHeader(made, "Origin", origin);
+        }
     }
     if (request.headers) |*headers| {
         var each = headers.iterator();

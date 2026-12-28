@@ -175,7 +175,7 @@ pub fn build(b: *std.Build) void {
     // These parts of the native host depend on nothing, so are tested everywhere;
     // the AppKit host opens a window, so only on a Mac. With an explicit
     // -Dtarget Zig does not look for the SDK, so AppKit would not be found.
-    for ([_][]const u8{ "layout", "icons", "svg" }) |name| {
+    for ([_][]const u8{ "layout", "icons", "svg", "origin" }) |name| {
         const pure_tests = b.addTest(.{
             .name = b.fmt("native-{s}-tests", .{name}),
             .root_module = b.createModule(.{ .root_source_file = b.path(b.fmt("native/{s}.zig", .{name})), .target = target, .optimize = optimize }),
@@ -421,7 +421,9 @@ pub const MacAppOptions = struct {
     /// It finds them as on the site, under "/assets/logo.svg".
     files: []const []const u8 = &.{},
     /// What `Vapor.fetch` of a path, such as "/api/users", is sent to. A site
-    /// sends it to where it came from, and an app comes from nowhere.
+    /// sends it to where it came from, and an app comes from nowhere. Servers
+    /// that check `Origin` see the app as a page there, also when it asks
+    /// for a whole URL.
     base_url: ?[]const u8 = null,
     /// What the app imports besides vapor, theme and config.
     imports: []const MacImport = &.{},

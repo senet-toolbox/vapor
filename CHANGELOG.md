@@ -25,6 +25,9 @@ version and are listed with a migration note.
 - In that window, `TextArea`, with `.caret`, `rows`, `cols`, `readonly` and
   `disabled`, undo, and key events the app can `preventDefault`. An `Element`
   measures, scrolls, focuses, moves the cursor and sets sizes there.
+- In that window, requests carry the `Origin` a browser would send from a page
+  at `base_url`, and a size that is NaN or infinite is ignored, as in CSS.
+  `.zIndex` lifts a menu over what comes after its parent too.
 - Sizes for rows and columns that needed `.inlineStyle` too:
   `.width(.growFrom(240))` (CSS `flex: 1 1 240px`), `.growShare(2, 220)`
   (`flex: 2 1 220px`) and `.growFromContent` (`flex: 1 1 auto`), with

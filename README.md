@@ -548,7 +548,8 @@ What a page gets from `template.html` and the server, a window needs to be told:
     .icon_css = b.path("assets/css/bootstrap-icons.css"),
     // What `Graphic(.{ .src = "/assets/logo.svg" })` shows.
     .files = &.{"assets/logo.svg"},
-    // Where `Vapor.fetch("/api/users", ...)` goes.
+    // Where `Vapor.fetch("/api/users", ...)` goes. The app's requests carry the
+    // `Origin` of a page there, which a server may ask for.
     .base_url = "https://example.com",
 ```
 

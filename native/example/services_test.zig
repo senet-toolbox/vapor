@@ -503,7 +503,7 @@ const Server = struct {
         try text.print("{t} {s}", .{ asked.head.method, target });
         var headers = asked.iterateHeaders();
         while (headers.next()) |header| {
-            for ([_][]const u8{ "content-type", "x-trace", "cookie" }) |name| {
+            for ([_][]const u8{ "content-type", "x-trace", "cookie", "origin" }) |name| {
                 if (std.ascii.eqlIgnoreCase(header.name, name)) try text.print("\n{s}: {s}", .{ name, header.value });
             }
         }
@@ -572,6 +572,9 @@ test "requests reach the server, and the page follows the answer" {
     try expect(std.mem.indexOf(u8, posted.body, "content-type: application/json") != null);
     try expect(std.mem.indexOf(u8, posted.body, "x-trace: 7") != null);
     try expect(std.mem.endsWith(u8, posted.body, "\n\n{\"n\": 1}"));
+    // As from a page of the site at `base_url`, which servers check. The GET
+    // above went without: a browser sends none to the page's own site.
+    try expect(std.mem.indexOf(u8, posted.body, "\norigin: http://127.0.0.1:") != null);
 
     // A session: the cookie the server sets comes back.
     _ = try ask("/login", .{ .use_credentials = true });
@@ -653,4 +656,128 @@ test "code holds a text or elements" {
     try expectEqualStrings("plain", try ui.text("plain"));
     try expectEqualStrings("const", try ui.text("keyword"));
     try expect((try ui.frame("block")).h >= (try ui.frame("keyword")).h);
+}
+
+/// Not known to the compiler, as when an app divides by a count of 0.
+var nothing: f32 = 0;
+
+fn unsizedPage() void {
+    const infinite = 100 / nothing;
+    const nan = infinite * nothing;
+    Vapor.Stack().id("parent").width(.px(300)).layout(.top_left).children({
+        Vapor.Box().id("infinite").width(.px(infinite)).height(.px(20)).children({});
+        Vapor.Box().id("nan").width(.px(nan)).height(.px(20)).children({});
+        Vapor.Box().id("bounded").width(.px(50)).height(.px(20)).minWidth(.px(infinite)).children({});
+        Vapor.Box().id("moved").width(.px(50)).height(.px(20)).transform(.translate(nan, infinite, .px)).children({});
+    });
+}
+
+test "a size that is not a number is ignored, as in CSS" {
+    try macos.start(.{ .init = struct {
+        fn f() void {
+            Vapor.init(.{});
+            Vapor.Page(.{ .route = "/" }, unsizedPage, null);
+        }
+    }.f });
+    defer macos.stop();
+    try expectEqual(0, (try ui.frame("infinite")).w);
+    try expectEqual(0, (try ui.frame("nan")).w);
+    try expectEqual(50, (try ui.frame("bounded")).w);
+    try expectEqual(60, (try ui.frame("moved")).y - (try ui.frame("parent")).y);
+}
+
+var picked: usize = 0;
+var covered: usize = 0;
+
+fn menuPage() void {
+    Vapor.Stack().id("page").width(.px(300)).layout(.top_left).children({
+        Vapor.Row().width(.px(300)).height(.px(20)).pos(.relative).children({
+            Vapor.Box().pos(.tl(.px(20), .px(0), .absolute)).zIndex(1000).children({
+                Vapor.Button(count, .{&picked}).id("choice").width(.px(100)).height(.px(20)).children({});
+            });
+        });
+        // As high as the menu is something in the table, but not the table.
+        Vapor.Row().width(.px(300)).height(.px(20)).pos(.relative).children({
+            Vapor.Button(count, .{&covered}).id("table").width(.px(300)).height(.px(20)).children({});
+            Vapor.Box().id("corner").pos(.tl(.px(5), .px(200), .absolute)).zIndex(1000).size(.squarePx(6)).children({});
+        });
+        // Seen through, so what is in it stays in its own layer.
+        Vapor.Row().width(.px(300)).height(.px(20)).pos(.relative).opacity(0.5).children({
+            Vapor.Box().pos(.tl(.px(20), .px(0), .absolute)).zIndex(1000).children({
+                Vapor.Button(count, .{&picked}).id("under").width(.px(100)).height(.px(20)).children({});
+            });
+        });
+        Vapor.Button(count, .{&covered}).id("last").width(.px(300)).height(.px(20)).children({});
+    });
+}
+
+test "a menu with a z-index lies over what comes after its parent" {
+    picked = 0;
+    covered = 0;
+    try macos.start(.{ .init = struct {
+        fn f() void {
+            Vapor.init(.{});
+            Vapor.Page(.{ .route = "/" }, menuPage, null);
+        }
+    }.f });
+    defer macos.stop();
+    try expectEqual((try ui.frame("table")).y, (try ui.frame("choice")).y);
+    try ui.click("choice");
+    try expectEqual(1, picked);
+    try expectEqual((try ui.frame("table")).y + 5, (try ui.frame("corner")).y);
+    try expectEqual((try ui.frame("table")).x + 200, (try ui.frame("corner")).x);
+    try expectEqual((try ui.frame("last")).y, (try ui.frame("under")).y);
+    try ui.click("under");
+    try expectEqual(1, picked);
+    try expectEqual(1, covered);
+}
+
+var is_open = false;
+
+fn setOpen(to: bool) void {
+    is_open = to;
+}
+
+fn selectPage() void {
+    Vapor.Stack().id("list").width(.px(300)).height(.px(200)).scroll(.scrollY()).layout(.top_left).children({
+        Vapor.Box().width(.px(300)).height(.px(150)).children({});
+        Vapor.Row().width(.px(300)).height(.px(20)).pos(.relative).children({
+            Vapor.Button(setOpen, .{true}).id("trigger").width(.px(100)).height(.px(20)).children({});
+            if (is_open) {
+                Vapor.Box().pos(.tl(.px(20), .px(0), .absolute)).zIndex(1000).children({
+                    Vapor.Button(count, .{&picked}).id("option").width(.px(100)).height(.px(20)).children({});
+                });
+                // Closes the menu when the click is beside it.
+                Vapor.Box().id("beside").pos(.full(.fixed)).zIndex(999).children({
+                    Vapor.Button(setOpen, .{false}).id("close").size(.full).pos(.tl(.px(0), .px(0), .fixed)).end();
+                });
+            }
+        });
+        Vapor.Box().width(.px(300)).height(.px(400)).children({});
+    });
+}
+
+test "an open menu lies over the layer that closes it, wherever the list is scrolled" {
+    picked = 0;
+    is_open = false;
+    try macos.start(.{ .init = struct {
+        fn f() void {
+            Vapor.init(.{});
+            Vapor.Page(.{ .route = "/" }, selectPage, null);
+        }
+    }.f });
+    defer macos.stop();
+    var list: lib.Element = .{ .id = "list" };
+    list.scrollTo(.{ .top = 100 });
+    try ui.click("trigger");
+    try expect(is_open);
+    const trigger = try ui.frame("trigger");
+    try expectEqual((try ui.frame("list")).y + 50, trigger.y);
+    try expectEqual(trigger.y + 20, (try ui.frame("option")).y);
+    try ui.click("option");
+    try expectEqual(1, picked);
+    try expect(is_open);
+    try ui.click("close");
+    try expect(!is_open);
+    try expectEqual(trigger.y, (try ui.frame("trigger")).y);
 }

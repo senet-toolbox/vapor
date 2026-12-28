@@ -39,7 +39,8 @@ pub const Options = struct {
     init: *const fn () void,
     /// The page shown first.
     path: []const u8 = "/",
-    /// What `Vapor.fetch` of a path, such as "/api/users", is sent to.
+    /// What `Vapor.fetch` of a path, such as "/api/users", is sent to. The app's
+    /// requests carry the `Origin` of a page there, as a browser's would.
     base_url: ?[]const u8 = null,
     /// Font files (TTF, OTF, WOFF or WOFF2), for `.fontFamily` and icons.
     fonts: []const []const u8 = &.{},
@@ -163,6 +164,7 @@ const Forced = struct {
     }
 
     fn length(size: Size, viewport: style.Viewport) ?layout.Length {
+        if (!style.areNumbers(.{size.value})) return null;
         return switch (size.unit) {
             .px => .{ .px = size.value },
             .percent => .{ .percent = size.value },
@@ -176,6 +178,8 @@ const Forced = struct {
 
 const Host = struct {
     window: id,
+    /// See `lowestCover`. Null when nothing covers the window.
+    cover: ?i16 = null,
     delegate: id,
     /// Holds the page's scrolling root and, above it, the overlays.
     content: id,
@@ -384,14 +388,15 @@ fn show() !void {
     page.resolved.scroll_y = true;
     try layout.compute(arena, &page.box, size);
 
+    host.cover = lowestCover(page, .{ .x = 0, .y = 0 }, size);
     var overlays: std.ArrayList(*Entry) = .empty;
-    try place(arena, page, &overlays, .{ .x = 0, .y = 0 });
-    // An overlay may hold others, which `place` adds to the end.
+    try place(arena, page, &overlays, null, .{ .x = 0, .y = 0 });
+    // One may hold others, which `place` adds to the end.
     var i: usize = 0;
     while (i < overlays.items.len) : (i += 1) {
         const entry = overlays.items[i];
         const at: layout.Rect = entry.box.frame;
-        try place(arena, entry, &overlays, .{ .x = at.x, .y = at.y });
+        try place(arena, entry, &overlays, null, .{ .x = at.x, .y = at.y });
     }
     std.sort.insertion(*Entry, overlays.items, {}, below);
     const top = try arena.alloc(*Entry, overlays.items.len + 1);
@@ -628,9 +633,49 @@ fn removeStale() void {
     }
 }
 
+/// A box whose view also holds the elements with a z-index from the boxes in
+/// it: a menu goes over what comes after its parent, and the parent does not.
+/// CSS calls it a stacking context. A box that clips is one here too, as what
+/// is in it has to scroll with it.
+const Layer = struct {
+    /// Where it is in the window, before any scrolling.
+    x: f32,
+    y: f32,
+    /// How far it and the boxes around it are scrolled.
+    scrolled: objc.Point = .{ .x = 0, .y = 0 },
+    /// Whether CSS compares a z-index in it with those of the page's overlays:
+    /// nothing around it is a stacking context.
+    in_page: bool = false,
+    /// The overlay it is in, or is.
+    overlay: ?*Layer = null,
+    raised: std.ArrayList(*Entry) = .empty,
+};
+
+/// The lowest z-index of the overlays in `entry` that cover the whole window,
+/// such as what closes a menu when it is clicked. Overlays are above the page,
+/// so what the page has above one of these has to go up with it.
+fn lowestCover(entry: *const Entry, origin: layout.Rect, window: layout.Size) ?i16 {
+    var lowest: ?i16 = null;
+    var next = entry.box.first_child;
+    while (next) |box| : (next = box.next_sibling) {
+        if (box.style.hidden) continue;
+        const child: *const Entry = @fieldParentPtr("box", box);
+        const at: layout.Rect = .{ .x = origin.x + box.frame.x, .y = origin.y + box.frame.y, .w = box.frame.w, .h = box.frame.h };
+        const found: ?i16 = if (!child.resolved.overlay)
+            lowestCover(child, at, window)
+        else if (at.x <= 0 and at.y <= 0 and at.x + at.w >= window.w and at.y + at.h >= window.h)
+            child.resolved.z_index
+        else
+            null;
+        if (found) |z| lowest = @min(z, lowest orelse z);
+    }
+    return lowest;
+}
+
 /// Gives the views under `entry`, which is at `origin` in the window, their
-/// frames and order. Overlays are collected for the window instead.
-fn place(arena: std.mem.Allocator, entry: *Entry, overlays: *std.ArrayList(*Entry), origin: layout.Rect) std.mem.Allocator.Error!void {
+/// frames and order. Overlays are collected for the window instead, and
+/// elements with a z-index for the layer around `entry`, if it is not one.
+fn place(arena: std.mem.Allocator, entry: *Entry, overlays: *std.ArrayList(*Entry), around: ?*Layer, origin: layout.Rect) std.mem.Allocator.Error!void {
     const frame = entry.box.frame;
     const transform = entry.resolved.transform;
     if (transform.turns) reportOnce("rotate", "elements are not rotated yet, e.g. {s}", .{entry.node.uuid});
@@ -647,21 +692,58 @@ fn place(arena: std.mem.Allocator, entry: *Entry, overlays: *std.ArrayList(*Entr
     if (entry.kind != .box) return;
     updateScrolling(entry);
 
+    var own: Layer = .{ .x = origin.x + shown.x - frame.x, .y = origin.y + shown.y - frame.y };
+    const clips = entry.box.style.clip_x or entry.box.style.clip_y;
+    const isolates = entry.resolved.isolates();
+    const layer = if (clips or isolates) &own else around orelse &own;
+    if (around) |outer| {
+        own.scrolled = outer.scrolled;
+        own.in_page = outer.in_page and !isolates;
+        own.overlay = outer.overlay;
+    } else own.in_page = !isolates;
+    if (entry.resolved.overlay) own.overlay = &own;
+    if (entry.inner) |scroll| {
+        const to = send(objc.Rect, send(id, scroll, "contentView", .{}), "bounds", .{}).origin;
+        own.scrolled.x += to.x;
+        own.scrolled.y += to.y;
+    }
+
     var children: std.ArrayList(*Entry) = .empty;
     var next = entry.box.first_child;
     while (next) |box| : (next = box.next_sibling) {
         const child: *Entry = @fieldParentPtr("box", box);
         if (box.style.hidden) continue;
-        const at: layout.Rect = .{ .x = origin.x + shown.x - frame.x + box.frame.x, .y = origin.y + shown.y - frame.y + box.frame.y };
-        if (child.resolved.overlay) {
+        const at: layout.Rect = .{ .x = own.x + box.frame.x, .y = own.y + box.frame.y };
+        if (child.resolved.overlay) if (layer.overlay) |outer| {
+            box.frame.x = at.x - outer.x;
+            box.frame.y = at.y - outer.y;
+            try outer.raised.append(arena, child);
+            try place(arena, child, overlays, outer, at);
+            continue;
+        };
+        // Under an overlay over the whole window nothing can be scrolled, so
+        // what is above it may leave the box it scrolls with.
+        const above_cover = layer.in_page and child.resolved.z_index > host.cover orelse std.math.maxInt(i16);
+        if (child.resolved.overlay or above_cover) {
             box.frame.x = at.x;
             box.frame.y = at.y;
+            if (!child.resolved.overlay) {
+                box.frame.x -= @floatCast(layer.scrolled.x);
+                box.frame.y -= @floatCast(layer.scrolled.y);
+            }
             try overlays.append(arena, child);
-        } else {
-            try children.append(arena, child);
-            try place(arena, child, overlays, at);
+            continue;
         }
+        if (child.resolved.z_index != 0) {
+            if (layer != &own) {
+                box.frame.x = at.x - layer.x;
+                box.frame.y = at.y - layer.y;
+            }
+            try layer.raised.append(arena, child);
+        } else try children.append(arena, child);
+        try place(arena, child, overlays, layer, at);
     }
+    try children.appendSlice(arena, own.raised.items);
     std.sort.insertion(*Entry, children.items, {}, below);
     setSubviews(entry.container(), children.items);
 }
