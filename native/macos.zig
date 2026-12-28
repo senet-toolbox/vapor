@@ -227,6 +227,14 @@ const Host = struct {
     /// Vapor was asked to render, and will be on the next turn of the loop.
     render_queued: std.atomic.Value(bool) = .init(false),
     pressed: ?id = null,
+    /// Where the mouse is in the window; null when it is not in it.
+    pointer: ?objc.Point = null,
+    /// The elements under the mouse, the innermost first.
+    under_pointer: std.ArrayList(*Entry) = .empty,
+    /// Text counts as something to point at, not only what is around it.
+    pointing: bool = false,
+    /// What is under the mouse may have changed without it moving.
+    scrolled: bool = false,
     /// An `Element` changed a size, which is not on screen yet.
     resized: bool = false,
     showing: bool = false,
@@ -300,6 +308,7 @@ fn open(options: Options, shown: bool) !void {
     if (shown) {
         if (Native.restoreTheme(services.systemIsDark())) |name| if (options.themeRestored) |tell| tell(name);
     }
+    trackPointer(content);
     try host.history.push(options.path);
     try render();
 }
@@ -312,6 +321,7 @@ pub fn stop() void {
     Native.host = null;
     host.generation +%= 1;
     removeStale();
+    send(void, send(id, objc.class("NSNotificationCenter"), "defaultCenter", .{}), "removeObserver:", .{host.delegate});
     send(void, host.window, "setDelegate:", .{@as(?id, null)});
     send(void, host.window, "close", .{});
     objc.release(host.window);
@@ -323,6 +333,7 @@ pub fn stop() void {
     host.families.deinit(gpa);
     host.reported.deinit(gpa);
     host.destroyed.deinit(gpa);
+    host.under_pointer.deinit(gpa);
     host.icon_arena.deinit();
     host.scratch.deinit();
     host.history.deinit();
@@ -384,6 +395,7 @@ fn render() !void {
     for (mounts.items) |callback| lib.invokeHooksErasedCallback(callback);
     // Sizes those callbacks set are shown with this render, not after it.
     if (host.resized) try show();
+    updateHover(null);
 }
 
 fn showResized(_: ?*anyopaque) callconv(.c) void {
@@ -637,6 +649,7 @@ fn remove(entry: *Entry) void {
     _ = host.entries.remove(entry.key);
     _ = host.by_view.remove(@intFromPtr(entry.view));
     if (host.pressed == entry.view) host.pressed = null;
+    if (std.mem.indexOfScalar(*Entry, host.under_pointer.items, entry)) |i| _ = host.under_pointer.orderedRemove(i);
     if (entry.inner) |inner| {
         _ = host.by_view.remove(@intFromPtr(inner));
         if (entry.kind == .field) send(void, inner, "setDelegate:", .{@as(?id, null)});
@@ -2144,11 +2157,14 @@ const MouseData = struct {
     numbers: [2]EventData.Number,
 
     fn read(event: id) MouseData {
-        const in_window = send(objc.Point, event, "locationInWindow", .{});
-        const at = send(objc.Point, host.content, "convertPoint:fromView:", .{ in_window, @as(?id, null) });
+        return .at(send(objc.Point, event, "locationInWindow", .{}));
+    }
+
+    fn at(in_window: objc.Point) MouseData {
+        const point = send(objc.Point, host.content, "convertPoint:fromView:", .{ in_window, @as(?id, null) });
         return .{ .numbers = .{
-            .{ .name = "clientX", .value = @floatCast(at.x) },
-            .{ .name = "clientY", .value = @floatCast(at.y) },
+            .{ .name = "clientX", .value = @floatCast(point.x) },
+            .{ .name = "clientY", .value = @floatCast(point.y) },
         } };
     }
 
@@ -2183,72 +2199,122 @@ fn mouseUp(view: id, _: objc.Sel, event: id) callconv(.c) void {
     if (send(isize, event, "clickCount", .{}) == 2) _ = bubble(entry.node, .dblclick, mouse.data(event));
 }
 
-fn mouseEntered(view: id, _: objc.Sel, event: id) callconv(.c) void {
-    hover(view, event, true);
+/// Watches the mouse over the whole window. What it is over is looked up each
+/// time: with an area for each element, macOS lost the exit of one that was
+/// left while a render replaced its area, and it stayed hovered.
+fn trackPointer(content: id) void {
+    const entered_and_exited: usize = 0x01;
+    const moved: usize = 0x02;
+    const active_in_key_window: usize = 0x20;
+    const in_visible_rect: usize = 0x200;
+    const area = send(id, send(id, objc.class("NSTrackingArea"), "alloc", .{}), "initWithRect:options:owner:userInfo:", .{
+        objc.Rect{}, entered_and_exited | moved | active_in_key_window | in_visible_rect, content, @as(?id, null),
+    });
+    defer objc.release(area);
+    send(void, content, "addTrackingArea:", .{area});
+    send(void, send(id, objc.class("NSNotificationCenter"), "defaultCenter", .{}), "addObserver:selector:name:object:", .{
+        host.delegate, objc.sel("viewScrolled:"), objc.string("NSViewBoundsDidChangeNotification"), @as(?id, null),
+    });
+}
+
+fn mouseMoved(view: id, _: objc.Sel, event: id) callconv(.c) void {
+    // Views inside pass on what their own areas tell them.
+    if (Native.host == null or view != host.content) return;
+    host.pointer = send(objc.Point, event, "locationInWindow", .{});
+    updateHover(event);
+    if (host.under_pointer.items.len == 0) return;
+    const mouse: MouseData = .read(event);
+    const node = host.under_pointer.items[0].node;
+    _ = bubble(node, .pointermove, mouse.data(event));
+    _ = bubble(node, .mousemove, mouse.data(event));
 }
 
 fn mouseExited(view: id, _: objc.Sel, event: id) callconv(.c) void {
-    hover(view, event, false);
+    if (Native.host == null or view != host.content) return;
+    host.pointer = send(objc.Point, event, "locationInWindow", .{});
+    leaveWindow(event);
 }
 
-fn hover(view: id, event: id, inside: bool) void {
-    const entry = entryOf(view) orelse return;
-    if (entry.hovered == inside) return;
+/// Another window took over: this one is not told of the mouse until it is
+/// back in front.
+fn windowResigned(_: id, _: objc.Sel, _: id) callconv(.c) void {
+    if (Native.host != null) leaveWindow(null);
+}
+
+fn leaveWindow(event: ?id) void {
+    if (host.pointer == null) return;
+    setHovered(&.{}, event);
+    host.pointer = null;
+}
+
+fn viewScrolled(_: id, _: objc.Sel, _: id) callconv(.c) void {
+    if (Native.host == null or host.pointer == null or host.scrolled) return;
+    host.scrolled = true;
+    dispatch_async_f(&_dispatch_main_q, null, hoverScrolled);
+}
+
+fn hoverScrolled(_: ?*anyopaque) callconv(.c) void {
+    if (Native.host == null or !host.scrolled) return;
+    const pool = objc.poolPush();
+    defer objc.poolPop(pool);
+    host.scrolled = false;
+    updateHover(null);
+}
+
+/// Finds what is under the mouse, and tells what it left and entered. `event`
+/// is null when the page moved and not the mouse.
+fn updateHover(event: ?id) void {
+    const at = host.pointer orelse return;
+    host.pointing = true;
+    var view = send(?id, host.content, "hitTest:", .{at});
+    host.pointing = false;
+    // A text field has views of its own.
+    const innermost = while (view) |v| : (view = send(?id, v, "superview", .{})) {
+        if (entryOf(v)) |entry| break entry;
+    } else null;
+
+    var under: std.ArrayList(*Entry) = .empty;
+    defer under.deinit(gpa);
+    var target: ?*UINode = if (innermost) |entry| entry.node else null;
+    while (target) |node| : (target = node.parent) {
+        under.append(gpa, host.entries.get(node.uuid) orelse continue) catch return;
+    }
+    setHovered(under.items, event);
+}
+
+/// Makes `under`, the innermost first, the elements under the mouse.
+fn setHovered(under: []const *Entry, event: ?id) void {
+    if (std.mem.eql(*Entry, under, host.under_pointer.items)) return;
+    const before = host.under_pointer;
+    host.under_pointer = .empty;
+    host.under_pointer.appendSlice(gpa, under) catch {};
+    var left = before;
+    defer left.deinit(gpa);
+
+    var restyled = false;
+    for (left.items) |entry| if (std.mem.indexOfScalar(*Entry, under, entry) == null) {
+        hover(entry, event, false);
+        restyled = restyled or entry.resolved.has_hover;
+    };
+    var i = under.len;
+    while (i > 0) {
+        i -= 1;
+        if (std.mem.indexOfScalar(*Entry, left.items, under[i]) != null) continue;
+        hover(under[i], event, true);
+        restyled = restyled or under[i].resolved.has_hover;
+    }
+    if (restyled) show() catch |err| log.err("could not show the hover style: {t}", .{err});
+}
+
+fn hover(entry: *Entry, event: ?id, inside: bool) void {
     entry.hovered = inside;
-    const mouse: MouseData = .read(event);
     const types: []const EventType = if (inside)
         &.{ .pointerenter, .mouseenter, .pointerover, .mouseover }
     else
         &.{ .pointerleave, .mouseleave, .pointerout, .mouseout };
-    for (types) |event_type| _ = Native.dispatch(entry.node, event_type, mouse.data(event));
-    if (!entry.resolved.has_hover) return;
-    show() catch |err| log.err("could not show the hover style: {t}", .{err});
-}
-
-fn mouseMoved(view: id, _: objc.Sel, event: id) callconv(.c) void {
-    const entry = entryOf(view) orelse return;
-    const mouse: MouseData = .read(event);
-    // Every element with a handler is told by its own tracking area.
-    for ([_]EventType{ .pointermove, .mousemove }) |event_type| _ = Native.dispatch(entry.node, event_type, mouse.data(event));
-}
-
-fn wantsMoves(entry: *const Entry) bool {
-    const handlers = entry.node.event_handlers orelse return false;
-    for (handlers.handlers.items) |handler| {
-        if (handler.event_type == .pointermove or handler.event_type == .mousemove) return true;
-    }
-    return false;
-}
-
-fn wantsHover(entry: *const Entry) bool {
-    if (entry.resolved.has_hover) return true;
-    const handlers = entry.node.event_handlers orelse return false;
-    for (handlers.handlers.items) |handler| switch (handler.event_type) {
-        .pointerenter, .mouseenter, .pointerover, .mouseover, .pointerleave, .mouseleave, .pointerout, .mouseout => return true,
-        else => {},
-    };
-    return false;
-}
-
-fn updateTrackingAreas(view: id, _: objc.Sel) callconv(.c) void {
-    objc.sendSuper(void, view, "NSView", "updateTrackingAreas");
-    const old = send(id, send(id, view, "trackingAreas", .{}), "copy", .{});
-    defer objc.release(old);
-    for (0..send(usize, old, "count", .{})) |i| {
-        send(void, view, "removeTrackingArea:", .{send(id, old, "objectAtIndex:", .{i})});
-    }
-    const entry = entryOf(view) orelse return;
-    const moves = wantsMoves(entry);
-    if (!moves and !wantsHover(entry)) return;
-    const entered_and_exited: usize = 0x01;
-    const moved: usize = if (moves) 0x02 else 0;
-    const active_in_key_window: usize = 0x20;
-    const in_visible_rect: usize = 0x200;
-    const area = send(id, send(id, objc.class("NSTrackingArea"), "alloc", .{}), "initWithRect:options:owner:userInfo:", .{
-        objc.Rect{}, entered_and_exited | moved | active_in_key_window | in_visible_rect, view, @as(?id, null),
-    });
-    defer objc.release(area);
-    send(void, view, "addTrackingArea:", .{area});
+    const mouse: MouseData = .at(host.pointer.?);
+    const data: EventData = if (event) |e| mouse.data(e) else .{ .numbers = &mouse.numbers };
+    for (types) |event_type| _ = Native.dispatch(entry.node, event_type, data);
 }
 
 fn resetCursorRects(view: id, _: objc.Sel) callconv(.c) void {
@@ -2279,7 +2345,7 @@ fn hitTest(view: id, _: objc.Sel, point: objc.Point) callconv(.c) ?id {
         if (send(?id, subview, "hitTest:", .{at})) |found| return found;
     }
     if (!inside) return null;
-    if (entry) |e| if (e.kind == .text and e.node.event_handlers == null) return null;
+    if (entry) |e| if (e.kind == .text and e.node.event_handlers == null and !host.pointing) return null;
     return view;
 }
 
@@ -2338,6 +2404,8 @@ fn makeDelegateClass() objc.Class {
     return objc.subclass("VaporDelegate", "NSObject", &.{
         .{ .name = "applicationShouldTerminateAfterLastWindowClosed:", .implementation = &quitsWithWindow, .types = "B@:@" },
         .{ .name = "windowDidResize:", .implementation = &windowResized, .types = "v@:@" },
+        .{ .name = "windowDidResignKey:", .implementation = &windowResigned, .types = "v@:@" },
+        .{ .name = "viewScrolled:", .implementation = &viewScrolled, .types = "v@:@" },
         .{ .name = "textDidChange:", .implementation = &areaChanged, .types = "v@:@" },
         .{ .name = "undoManagerForTextView:", .implementation = &areaUndo, .types = "@@:@" },
         .{ .name = "controlTextDidChange:", .implementation = &textChanged, .types = "v@:@" },
@@ -2422,11 +2490,9 @@ fn makeView() id {
         .{ .name = "hitTest:", .implementation = &hitTest, .types = "@@:{CGPoint=dd}" },
         .{ .name = "mouseDown:", .implementation = &mouseDown, .types = "v@:@" },
         .{ .name = "mouseUp:", .implementation = &mouseUp, .types = "v@:@" },
-        .{ .name = "mouseEntered:", .implementation = &mouseEntered, .types = "v@:@" },
         .{ .name = "mouseExited:", .implementation = &mouseExited, .types = "v@:@" },
         .{ .name = "mouseMoved:", .implementation = &mouseMoved, .types = "v@:@" },
         .{ .name = "keyDown:", .implementation = &keyDown, .types = "v@:@" },
-        .{ .name = "updateTrackingAreas", .implementation = &updateTrackingAreas, .types = "v@:" },
         .{ .name = "resetCursorRects", .implementation = &resetCursorRects, .types = "v@:" },
         .{ .name = "accessibilityPerformPress", .implementation = &accessibilityPress, .types = "B@:" },
         .{ .name = "focusRingMaskBounds", .implementation = &focusRingBounds, .types = "{CGRect={CGPoint=dd}{CGSize=dd}}@:" },
@@ -2535,7 +2601,7 @@ pub const testing = struct {
         const pool = objc.poolPush();
         defer objc.poolPop(pool);
         var turns: usize = 0;
-        while (host.render_queued.load(.acquire) or host.resized) : (turns += 1) {
+        while (host.render_queued.load(.acquire) or host.resized or host.scrolled) : (turns += 1) {
             if (turns == 100) return error.NeverSettles;
             _ = CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.02, 1);
         }
@@ -2696,11 +2762,10 @@ pub const testing = struct {
     }
 
     /// Moves the mouse to a point in the element, from its top left. Null
-    /// takes it out of it.
+    /// takes it out of the window.
     pub fn moveMouse(element: []const u8, to: ?[2]f32) !void {
         const pool = objc.poolPush();
         defer objc.poolPop(pool);
-        const entry = try find(element);
         const box = try frame(element);
         const by = to orelse .{ -1, -1 };
         const at: objc.Point = .{ .x = box.x + by[0], .y = box.y + by[1] };
@@ -2709,12 +2774,7 @@ pub const testing = struct {
             moved,          send(objc.Point, host.content, "convertPoint:toView:", .{ at, @as(?id, null) }), @as(usize, 0), @as(f64, 0), send(isize, host.window, "windowNumber", .{}),
             @as(?id, null), @as(isize, 0),                                                                   @as(isize, 0), @as(f32, 0),
         });
-        if (to == null) {
-            send(void, entry.view, "mouseExited:", .{event});
-        } else {
-            send(void, entry.view, "mouseEntered:", .{event});
-            send(void, entry.view, "mouseMoved:", .{event});
-        }
+        if (to == null) send(void, host.content, "mouseExited:", .{event}) else send(void, host.content, "mouseMoved:", .{event});
         try settle();
     }
 

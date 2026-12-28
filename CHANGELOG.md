@@ -41,6 +41,9 @@ version and are listed with a migration note.
   `visibility` change it without a render, as a tooltip that follows the mouse
   does. An `Svg` with only a `viewBox` fills its parent, and its texts have the
   page's font.
+- In that window, the element under the mouse is looked up at each move, as in a
+  browser. One left quickly could stay hovered, and one under another was
+  hovered too.
 - Sizes for rows and columns that needed `.inlineStyle` too:
   `.width(.growFrom(240))` (CSS `flex: 1 1 240px`), `.growShare(2, 220)`
   (`flex: 2 1 220px`) and `.growFromContent` (`flex: 1 1 auto`), with

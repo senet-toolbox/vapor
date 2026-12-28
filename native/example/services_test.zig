@@ -538,6 +538,87 @@ test "an element follows the mouse without a render" {
     try expect(!try Follower.isDrawn());
 }
 
+const Hovers = struct {
+    var entered: u32 = 0;
+    var left: u32 = 0;
+    var hidden = false;
+
+    fn page() void {
+        Vapor.Stack().id("list").width(.px(100)).height(.px(60)).scroll(.scrollY()).layout(.top_left).children({
+            for ([_][]const u8{ "first", "second", "third", "fourth" }) |name| {
+                Vapor.Button(cover, .{}).id(name).width(.px(100)).height(.px(30)).shrink(false).background(.hex("#0000ff"))
+                    .hover(.{ .background = .hex("#ff0000") }).onEvent(.pointerenter, enter, .{}).onEvent(.pointerleave, leave, .{}).children({
+                    Text(name).end();
+                });
+            }
+        });
+        Text("Pointed at").id("text").background(.hex("#0000ff")).hover(.{ .background = .hex("#ff0000") }).end();
+        if (hidden) Vapor.Box().id("cover").pos(.tl(.px(0), .px(0), .absolute)).width(.px(300)).height(.px(300)).children({});
+    }
+
+    fn enter(_: *Vapor.Event) void {
+        entered += 1;
+    }
+    fn leave(_: *Vapor.Event) void {
+        left += 1;
+    }
+    fn cover() void {
+        hidden = true;
+    }
+
+    /// Only `wanted` looks hovered, and as many were entered as left but it.
+    fn expectHovered(wanted: ?[]const u8) !void {
+        for ([_][]const u8{ "first", "second", "text" }) |name| {
+            errdefer std.debug.print("{s}\n", .{name});
+            try expectEqual(if (wanted) |w| std.mem.eql(u8, w, name) else false, try isRed(name));
+        }
+        const buttons: u32 = if (wanted == null or std.mem.eql(u8, wanted.?, "text")) 0 else 1;
+        try expectEqual(buttons, entered - left);
+    }
+};
+
+test "only what is under the mouse is hovered" {
+    Hovers.entered = 0;
+    Hovers.left = 0;
+    Hovers.hidden = false;
+    try macos.start(.{ .init = struct {
+        fn f() void {
+            Vapor.init(.{});
+            Vapor.Page(.{ .route = "/" }, Hovers.page, null);
+        }
+    }.f });
+    defer macos.stop();
+    try Hovers.expectHovered(null);
+    try ui.moveMouse("first", .{ 5, 5 });
+    try Hovers.expectHovered("first");
+    // It is on the next one at once, with nothing between them.
+    try ui.moveMouse("second", .{ 5, 5 });
+    try Hovers.expectHovered("second");
+    try ui.moveMouse("text", .{ 2, 2 });
+    try Hovers.expectHovered("text");
+    try ui.moveMouse("second", .{ 5, 5 });
+    try ui.moveMouse("second", null);
+    try Hovers.expectHovered(null);
+
+    // The page moves and the mouse does not.
+    try ui.moveMouse("second", .{ 5, 5 });
+    var fourth: lib.Element = .{ .id = "fourth" };
+    fourth.scrollIntoView(.{});
+    try ui.settle();
+    try expectEqual(1, Hovers.entered - Hovers.left);
+    try expect(try isRed("fourth"));
+
+    try ui.click("fourth");
+    try expect(Hovers.hidden);
+    try expect(!try isRed("fourth"));
+    try expectEqual(Hovers.entered, Hovers.left);
+}
+
+fn isRed(element: []const u8) !bool {
+    const color = try colorIn(element, 0.99, 0.1);
+    return color.r > 200 and color.g < 100 and color.b < 100;
+}
+
 test "copying" {
     try open(null);
     defer macos.stop();
