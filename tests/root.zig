@@ -1584,6 +1584,24 @@ test "each part of a border is written only when given" {
     try std.testing.expect(std.mem.indexOf(u8, dashed, "border-style: dashed") != null);
 }
 
+test "a limit on lines gives way to .hidden" {
+    var buf: [1024]u8 = undefined;
+    const Case = struct { flex: Vapor.Types.FlexType, lines: u8, display: ?[]const u8 };
+    for ([_]Case{
+        .{ .flex = .default, .lines = 3, .display = "display:-webkit-box;" },
+        .{ .flex = .hidden, .lines = 3, .display = "none" },
+        .{ .flex = .default, .lines = 0, .display = null },
+    }) |case| {
+        var writer: Vapor.Writer = undefined;
+        writer.init(&buf);
+        StyleCompiler.generateLayout(&.{ .flex = case.flex, .max_lines = case.lines }, &writer);
+        const css = writer.getAll();
+        if (case.display) |display| try std.testing.expect(std.mem.indexOf(u8, css, display) != null);
+        const limited = case.flex != .hidden and case.lines > 0;
+        try std.testing.expectEqual(limited, std.mem.indexOf(u8, css, "-webkit-line-clamp:3;") != null);
+    }
+}
+
 test "text styles are written as CSS, and only when given" {
     var buf: [1024]u8 = undefined;
     const contains = struct {

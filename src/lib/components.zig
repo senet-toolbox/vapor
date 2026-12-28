@@ -193,6 +193,7 @@ pub const StyleMergeParams = struct {
     transition: ?types.Transition,
     flex_wrap: ?types.FlexWrap,
     shrink: ?bool,
+    max_lines: ?u8,
     direction: ?types.Direction,
     list_style: ?types.ListStyle,
     font_family: ?[]const u8,
@@ -260,6 +261,7 @@ pub fn mergeStyles(p: StyleMergeParams) Style {
     if (s.transition == null) s.transition = p.transition;
     if (s.flex_wrap == null) s.flex_wrap = p.flex_wrap;
     if (s.shrink == null) s.shrink = p.shrink;
+    if (s.max_lines == null) s.max_lines = p.max_lines;
     if (p.direction) |d| s.direction = d;
     if (s.list_style == null) s.list_style = p.list_style;
     if (s.font_family == null) s.font_family = p.font_family;
@@ -347,6 +349,7 @@ pub const ComponentBuilder = struct {
     _text_decoration: ?types.TextDecoration = null,
     _flex_wrap: ?types.FlexWrap = null,
     _shrink: ?bool = null,
+    _max_lines: ?u8 = null,
     _interactive: ?types.Interactive = null,
     _transition: ?types.Transition = null,
     _direction: ?types.Direction = null,
@@ -409,6 +412,7 @@ pub const ComponentBuilder = struct {
             .transition = self._transition,
             .flex_wrap = self._flex_wrap,
             .shrink = self._shrink,
+            .max_lines = self._max_lines,
             .direction = self._direction,
             .list_style = self._list_style,
             .font_family = self._font_family,
@@ -828,6 +832,12 @@ pub const ComponentBuilder = struct {
     /// warning) elsewhere.
     pub inline fn ellipsis(self: *const Self, value: types.Ellipsis) Self {
         return StyleMethods.ellipsis(self, value);
+    }
+
+    /// Cuts text off with "…" after `lines` lines; 0 is no limit. Text elements
+    /// only; ignored (with a warning) elsewhere.
+    pub inline fn maxLines(self: *const Self, lines: u8) Self {
+        return StyleMethods.maxLines(self, lines);
     }
 
     /// SVG fill colour.

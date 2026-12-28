@@ -31,6 +31,16 @@ pub fn ellipsis(self: *const Self, value: types.Ellipsis) Self {
     return n;
 }
 
+pub fn maxLines(self: *const Self, lines: u8) Self {
+    if (self._elem_type != .Text and self._elem_type != .TextFmt) {
+        Vapor.report.warn("maxLines can only be used on Text, not {any}", .{self._elem_type});
+        return self.*;
+    }
+    var n = self.*;
+    n._max_lines = lines;
+    return n;
+}
+
 pub fn fill(self: *const Self, value: types.Color) Self {
     var n = self.*;
     var v = n._visual orelse types.Visual{};

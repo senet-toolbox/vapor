@@ -265,6 +265,17 @@ fn colorIn(element: []const u8, across: f32, down: f32) !Vapor.Types.Rgba {
     return ui.colorAt(box.x + box.w * across, box.y + box.h * down);
 }
 
+/// Whether anything is drawn between two heights in `element`.
+fn hasInk(element: []const u8, from: f32, to: f32) !bool {
+    const box = try ui.frame(element);
+    var y = from + 1;
+    while (y < to) : (y += 2) {
+        var x: f32 = 0.5;
+        while (x < box.w) : (x += 1) if ((try ui.colorAt(box.x + x, box.y + y)).a > 0) return true;
+    }
+    return false;
+}
+
 /// Nothing is drawn there; the window shows through.
 fn expectNothing(element: []const u8, across: f32, down: f32) !void {
     try expectEqual(0, (try colorIn(element, across, down)).a);
@@ -352,8 +363,11 @@ test "transforms move and scale without the neighbours noticing" {
 
 const long_word = "a_word_without_any_place_to_break_that_is_wider_than_its_box";
 
+const many_words = "one two three four five six seven eight nine ten eleven twelve";
+
 fn textPage() void {
     Vapor.Stack().id("text-page").width(.px(120)).layout(.top_left).textTransform(.uppercase).children({
+        Text(many_words).id("high").width(.percent(100)).height(.px(80)).lineHeight(20).maxLines(1).end();
         Text("  Straße \n  in   Århus ").id("upper").end();
         Text("as WRITTEN").id("none").textTransform(.none).end();
         Text("ÆBLE Pie").id("lower").textTransform(.lowercase).end();
@@ -373,6 +387,10 @@ fn textPage() void {
         Text("Spaced").id("spaced").textTransform(.none).letterSpacing(2).end();
         Text("Tight").id("tight").lineHeight(12).end();
         Text("Tall").id("tall").lineHeight(40).end();
+        Text(many_words).id("all-lines").lineHeight(20).end();
+        Text(many_words).id("two-lines").lineHeight(20).maxLines(2).end();
+        Text("one\ntwo\nthree").id("two-kept").whiteSpace(.pre_wrap).lineHeight(20).maxLines(2).end();
+        Text("one").id("one-of-two").lineHeight(20).maxLines(2).end();
     });
 }
 
@@ -408,6 +426,15 @@ test "text styles" {
     try std.testing.expectApproxEqAbs(plain.w + 6 * 2, spaced.w, 1);
     try expectEqual(12, (try ui.frame("tight")).h);
     try expectEqual(40, (try ui.frame("tall")).h);
+
+    try expect((try ui.frame("all-lines")).h > 40);
+    try expectEqual(40, (try ui.frame("two-lines")).h);
+    try expectEqual(40, (try ui.frame("two-kept")).h);
+    try expectEqual(20, (try ui.frame("one-of-two")).h);
+    try expect(try hasInk("high", 0, 20));
+    try expect(!try hasInk("high", 20, 80));
+    // The rest is still there to read out.
+    try expectEqualStrings("ONE TWO THREE FOUR FIVE SIX SEVEN EIGHT NINE TEN ELEVEN TWELVE", try ui.text("two-lines"));
 }
 
 test "copying" {

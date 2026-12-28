@@ -100,6 +100,8 @@ pub const Text = struct {
     size_adjusted: bool = false,
     /// Ends in "…" when it does not fit.
     ellipsis: bool = false,
+    /// Ends in "…" on this line when there are more; 0 is no limit.
+    max_lines: u8 = 0,
     underline: bool = false,
     strike: bool = false,
 
@@ -585,6 +587,11 @@ fn applyLayout(from: *const Types.PackedLayout, parent: Parent, viewport: Viewpo
     if (from.scroll.y != .default) {
         style.clip_y = true;
         out.scroll_y = from.scroll.y == .scroll;
+    }
+    if (from.max_lines > 0) {
+        out.text.max_lines = from.max_lines;
+        style.clip_x = true;
+        style.clip_y = true;
     }
     out.box.clip = style.clip_x or style.clip_y;
 }

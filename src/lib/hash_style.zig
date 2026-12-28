@@ -52,6 +52,7 @@ pub fn hashStyle(style: *const Style) u32 {
     if (style.child_gap) |cg| hasher.update(std.mem.asBytes(&cg));
     if (style.flex_wrap) |fw| hasher.update(std.mem.asBytes(&fw));
     if (style.shrink) |s| hasher.update(std.mem.asBytes(&s));
+    if (style.max_lines) |lines| hasher.update(std.mem.asBytes(&lines));
     if (style.list_style) |ls| hasher.update(std.mem.asBytes(&ls));
     if (style.appearance) |a| hasher.update(std.mem.asBytes(&a));
     if (style.transform_origin) |to| hasher.update(std.mem.asBytes(&to));

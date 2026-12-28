@@ -18,6 +18,8 @@ version and are listed with a migration note.
   `imports` the packages, files and modules the app uses.
 - `.textTransform`, `.letterSpacing`, `.lineHeight` and `.overflowWrap`, for
   what needed `.inlineStyle`, which has no effect in a Mac window.
+- `.maxLines(3)` cuts a text off with "…" after three lines (CSS
+  `-webkit-line-clamp`), in the browser and in a Mac window.
 - In that window, `Svg` and `Graphic` are drawn, with the page's `fill`,
   `stroke`, `currentColor` and theme variables. `addMacApp` takes `files`, what
   `Graphic` loads from the site in a browser. `.transform` and

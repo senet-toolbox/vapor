@@ -52,6 +52,8 @@ pub fn configureLayouts(ui_node: *UINode, style: *const Vapor.Style) u32 {
     if (style.direction) |direction| Configuration.packed_layout.direction = direction;
     if (style.flex_wrap) |flex_wrap| Configuration.packed_layout.flex_wrap = flex_wrap;
     if (style.shrink) |shrinks| Configuration.packed_layout.shrink = if (shrinks) .yes else .no;
+    // Its display would undo a box's layout.
+    if (ui_node.text != null) Configuration.packed_layout.max_lines = style.max_lines orelse 0;
     if (style.scroll) |scroll| Configuration.packed_layout.scroll = scroll;
     if (style.aspect_ratio) |aspect_ratio| Configuration.packed_layout.aspect_ratio = aspect_ratio;
 

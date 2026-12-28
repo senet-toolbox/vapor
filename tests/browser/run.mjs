@@ -531,6 +531,8 @@ const tests = {
 
     const text = await p.evaluate(`(() => { const s = getComputedStyle(document.getElementById("text-styles")); return [s.textTransform, s.letterSpacing, s.lineHeight, s.overflowWrap].join(" "); })()`);
     assertEqual(text, "uppercase 0.5px 30px anywhere", "text styles");
+    const lines = await p.evaluate(`(() => { const e = document.getElementById("max-lines"); return [e.offsetHeight, e.scrollHeight > 40, getComputedStyle(document.getElementById("max-lines-hidden")).display]; })()`);
+    assertEqual(lines, [40, true, "none"], "maxLines");
 
     const flex = await p.evaluate(`["grow-from", "grow-share", "grow-content", "keeps", "gives"].map((id) => getComputedStyle(document.getElementById(id)).flex)`);
     assertEqual(flex, ["1 1 240px", "2 1 0px", "1 1 auto", "0 0 auto", "0 1 auto"], "sizes to grow from");

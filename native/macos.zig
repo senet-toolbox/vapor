@@ -565,6 +565,7 @@ fn iconLetter(entry: *Entry) []const u8 {
 fn childText(text: style.Text) style.Text {
     var out = text;
     out.ellipsis = false;
+    out.max_lines = 0;
     return out;
 }
 
@@ -960,9 +961,14 @@ fn setText(entry: *Entry, text: []const u8) !void {
     entry.painted = null;
 }
 
+/// How high its lines are drawn.
+fn lineHeightOf(text: style.Text) f32 {
+    return text.line_height orelse @ceil(text.lineHeight());
+}
+
 fn attributesOf(text: style.Text) id {
     const font = fontOf(text);
-    const line_height: f64 = if (text.line_height) |height| height else @ceil(text.lineHeight());
+    const line_height: f64 = lineHeightOf(text);
     const paragraph = send(id, objc.new("NSMutableParagraphStyle"), "autorelease", .{});
     send(void, paragraph, "setMinimumLineHeight:", .{line_height});
     send(void, paragraph, "setMaximumLineHeight:", .{line_height});
@@ -1073,12 +1079,19 @@ fn measureText(context: *anyopaque, max_width: ?f32) layout.Size {
     const attributed = entry.attributed orelse return .{};
     if (entry.text.len == 0) return .{};
     const one_line = entry.one_line orelse natural: {
-        entry.one_line = textBounds(attributed, 1e7);
+        entry.one_line = withoutHiddenLines(entry, textBounds(attributed, 1e7));
         break :natural entry.one_line.?;
     };
     const width = max_width orelse return one_line;
     if (width >= one_line.w or entry.resolved.text.nowrap) return one_line;
-    return textBounds(attributed, wrapWidth(entry, width));
+    return withoutHiddenLines(entry, textBounds(attributed, wrapWidth(entry, width)));
+}
+
+/// `size` without the lines `.maxLines` cuts off.
+fn withoutHiddenLines(entry: *Entry, size: layout.Size) layout.Size {
+    const text = entry.resolved.text;
+    if (text.max_lines == 0) return size;
+    return .{ .w = size.w, .h = @min(size.h, @ceil(lineHeightOf(text) * @as(f32, @floatFromInt(text.max_lines)))) };
 }
 
 /// How wide the lines of a text `width` wide may be. AppKit breaks a word too
@@ -2378,9 +2391,10 @@ fn drawRect(view: id, _: objc.Sel, _: objc.Rect) callconv(.c) void {
         padding.top + border.top + (height - taken.h) * share[1],
         // Not cut off when it may not wrap.
         if (entry.resolved.text.nowrap and !entry.resolved.text.ellipsis) 1e7 else if (entry.resolved.text.ellipsis) width else wrapWidth(entry, width),
-        height,
+        withoutHiddenLines(entry, .{ .w = width, .h = height }).h,
     );
-    const options = uses_line_fragment_origin | (if (entry.resolved.text.ellipsis) truncates_last_line else 0);
+    const shortens = entry.resolved.text.ellipsis or entry.resolved.text.max_lines > 0;
+    const options = uses_line_fragment_origin | (if (shortens) truncates_last_line else 0);
     send(void, attributed, "drawWithRect:options:context:", .{ area, options, @as(?id, null) });
 }
 

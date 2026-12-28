@@ -411,6 +411,10 @@ pub fn generateLayout(layout_ptr: *const Types.PackedLayout, writer: *Writer) vo
     if (layout_ptr.flex == .hidden) {
         writePropValue("display", .{ .tag = .flex_type, .data = .{ .flex_type = layout_ptr.flex } }, writer);
         writePropValue("flex-direction", .{ .tag = .direction, .data = .{ .direction = direction } }, writer);
+    } else if (layout_ptr.max_lines > 0) {
+        writer.write("display:-webkit-box;\n-webkit-box-orient:vertical;\noverflow:hidden;\n-webkit-line-clamp:") catch {};
+        writer.writeU8Num(layout_ptr.max_lines) catch {};
+        writer.write(";\n") catch {};
     } else if (layout_ptr.flex != .default) {
         writePropValue("display", .{ .tag = .flex_type, .data = .{ .flex_type = layout_ptr.flex } }, writer);
         writePropValue("flex-direction", .{ .tag = .direction, .data = .{ .direction = direction } }, writer);

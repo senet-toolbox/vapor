@@ -252,6 +252,9 @@ pub const Style = struct {
     /// Whether it gets smaller when its row or column has too little room.
     shrink: ?bool = null,
 
+    /// How many lines a text may have before it is cut off with "…"; 0 is any.
+    max_lines: ?u8 = null,
+
     /// Single keyframe for simple animations
     key_frame: ?types.KeyFrame = null,
 
@@ -340,6 +343,7 @@ pub const Style = struct {
         if (override.font_family != null) result.font_family = override.font_family;
         if (override.flex_wrap != null) result.flex_wrap = override.flex_wrap;
         if (override.shrink != null) result.shrink = override.shrink;
+        if (override.max_lines != null) result.max_lines = override.max_lines;
         if (override.key_frame != null) result.key_frame = override.key_frame;
         if (override.key_frames != null) result.key_frames = override.key_frames;
         // if (override.animation != null) result.animation = override.animation;
@@ -372,6 +376,7 @@ pub const Style = struct {
         if (target.font_family != null) self.font_family = target.font_family;
         if (target.flex_wrap != null) self.flex_wrap = target.flex_wrap;
         if (target.shrink != null) self.shrink = target.shrink;
+        if (target.max_lines != null) self.max_lines = target.max_lines;
         if (target.key_frame != null) self.key_frame = target.key_frame;
         if (target.key_frames != null) self.key_frames = target.key_frames;
         // if (target.animation != null) self.animation = target.animation;
