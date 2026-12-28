@@ -36,6 +36,11 @@ version and are listed with a migration note.
 - In that window, a text gets the font a browser would pick for its weight,
   variable fonts included, and `addMacApp` takes `font_family`, the body's.
   A family that is not there is logged once.
+- In that window, `.pointermove` and `.mousemove` reach their element, and
+  `Element.translate3d` and `mutateStyleString` with `opacity` and
+  `visibility` change it without a render, as a tooltip that follows the mouse
+  does. An `Svg` with only a `viewBox` fills its parent, and its texts have the
+  page's font.
 - Sizes for rows and columns that needed `.inlineStyle` too:
   `.width(.growFrom(240))` (CSS `flex: 1 1 240px`), `.growShare(2, 220)`
   (`flex: 2 1 220px`) and `.growFromContent` (`flex: 1 1 auto`), with

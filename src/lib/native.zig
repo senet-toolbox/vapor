@@ -52,6 +52,10 @@ pub const Elements = struct {
     /// Give the element the sizes and offsets in `style`, whatever a render
     /// says, until it goes.
     resize: *const fn (element: []const u8, style: *const Element.AttributesValues) void,
+    /// Moves the element from where the page has it, until it goes.
+    translate: *const fn (element: []const u8, x: f32, y: f32) void,
+    /// Sets a CSS property, by its name there: "opacity", "visibility".
+    setStyle: *const fn (element: []const u8, name: []const u8, value: []const u8) void,
     scrollIntoView: *const fn (element: []const u8) void,
     focus: *const fn (element: []const u8) void,
     focused: *const fn (element: []const u8) bool,

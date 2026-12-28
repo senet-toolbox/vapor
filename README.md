@@ -564,7 +564,8 @@ shadows, `.layer` patterns and gradients, `.transform` that moves or scales, and
 themes; `fetch` with cookies, timers and intervals,
 `Vapor.store` and `Vapor.load` (kept in the app's preferences), the clipboard,
 `onMount` and `onDestroy`; `Vapor.focus`, and an `Element`'s sizes, scrolling,
-cursor, selection, text and `mutateAttribute`.
+cursor, selection, text and `mutateAttribute`, `translate3d`, and
+`mutateStyleString` with `opacity` or `visibility`.
 
 `TextArea` tells the app of every key before it types it, so an editor's
 `preventDefault` works; a `TextField` only of Enter, Escape, Tab, Backspace and

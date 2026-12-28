@@ -758,7 +758,10 @@ pub const Element = struct {
 
     /// Moves the element with a GPU-accelerated `translate3d`, without a render.
     pub fn translate3d(element: *Element, translation: Translate3d) ?void {
-        if (!isWasi) return;
+        if (!isWasi) {
+            const page = Native.elements() orelse return;
+            return page.translate(element._get_id() orelse return null, translation.x, translation.y);
+        }
         const id = element._get_id() orelse {
             Vapor.report.err("Id is null", .{});
             return null;
@@ -847,7 +850,7 @@ pub fn mutateDomElementStyleString(
 ) void {
     if (isWasi) {
         Wasm.mutateDomElementStyleStringWasm(id_ptr, id_len, attribute, attribute_len, value_ptr, value_len);
-    }
+    } else if (Native.elements()) |page| page.setStyle(id_ptr[0..id_len], attribute[0..attribute_len], value_ptr[0..value_len]);
 }
 
 // The unit's tag name was the CSS suffix, so .percent produced "50percent".

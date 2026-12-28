@@ -102,6 +102,9 @@ pub const Style = struct {
 /// Measures a leaf's content.
 pub const Measure = struct {
     context: *anyopaque,
+    /// As wide as a parent of a known width, as an image in CSS that has only
+    /// proportions.
+    fills: bool = false,
     /// The content's size when at most `max_width` wide, on one line if null.
     size: *const fn (context: *anyopaque, max_width: ?f32) Size,
     /// The narrowest it goes without breaking inside a word.
@@ -429,9 +432,14 @@ fn narrowestWidth(node: *Node) f32 {
     return node.narrowest.?;
 }
 
+fn fills(node: *const Node) bool {
+    return if (node.measure) |measure| measure.fills else false;
+}
+
 /// How long `child`'s content makes it along `parent`'s main axis.
 fn contentSize(arena: std.mem.Allocator, parent: *Node, child: *Node, inner: Known, room: ?f32) !f32 {
     if (parent.style.direction == .row) {
+        if (fills(child)) if (inner.w) |w| return @max(0, w - child.style.margin.along(.row));
         const height = child.style.height.resolve(inner.h);
         return (try measured(arena, child, .{ .h = height }, null)).w;
     }
@@ -447,6 +455,7 @@ fn widthInColumn(arena: std.mem.Allocator, parent: Style, child: *Node, inner_wi
         if (style.width == .auto and alignmentOf(parent, style) == .stretch) {
             if (inner_width) |w| break :stretched w - margin;
         }
+        if (fills(child)) if (inner_width) |w| break :stretched @max(0, w - margin);
         break :stretched try fitWidth(arena, child, style.height.resolve(null), if (room) |r| @max(0, r - margin) else null);
     };
     return clampTo(width, style, .row, inner_width);
@@ -735,6 +744,36 @@ test "a long text gives way to a button, a plain box does not hold" {
     try run(&root, &.{ &long, &button }, 200, 300);
     try expectFrame(button, 150, 0, 50, 20);
     try expectFrame(long, 0, 0, 150, 80);
+}
+
+test "a drawing without a size fills a parent of a known width" {
+    var count: f32 = 2;
+    for ([_]Direction{ .row, .column }) |direction| {
+        var root: Node = .{ .style = .{ .direction = direction, .align_items = .center } };
+        var drawing: Node = .{ .measure = words(&count) };
+        drawing.measure.?.fills = true;
+        try run(&root, &.{&drawing}, 600, 100);
+        try testing.expectEqual(600, drawing.frame.w);
+    }
+    {
+        // It gives way to what stands beside it.
+        var root: Node = .{ .style = .{ .direction = .row } };
+        var drawing: Node = .{ .measure = words(&count) };
+        drawing.measure.?.fills = true;
+        var beside: Node = .{ .style = .{ .width = .{ .px = 100 }, .shrink = 0 } };
+        try run(&root, &.{ &drawing, &beside }, 600, 100);
+        try testing.expectEqual(500, drawing.frame.w);
+    }
+    {
+        // A box that fits its content does not grow for it.
+        var root: Node = .{ .style = .{ .align_items = .start } };
+        var box: Node = .{};
+        var drawing: Node = .{ .measure = words(&count) };
+        drawing.measure.?.fills = true;
+        box.append(&drawing);
+        try run(&root, &.{&box}, 600, 100);
+        try testing.expectEqual(80, box.frame.w);
+    }
 }
 
 test "a box fits its text unless stretched" {

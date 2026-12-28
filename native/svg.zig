@@ -12,6 +12,8 @@ pub const Look = struct {
     color: Color = .{},
     fill: ?Color = null,
     stroke: ?Color = null,
+    /// The family its texts inherit.
+    font: ?[]const u8 = null,
     /// `fill` and `stroke` are set on the `<svg>` itself, so win from its
     /// attributes. Otherwise it inherits them, and its attributes win.
     on_root: bool = false,
@@ -33,6 +35,11 @@ pub const Drawing = struct {
         const w = self.width orelse return null;
         const h = self.height orelse return null;
         return if (w > 0) h / w else null;
+    }
+
+    /// Has proportions, but no size of its own.
+    pub fn fills(self: Drawing) bool {
+        return self.view_box != null and self.width == null and self.height == null;
     }
 
     pub const Size = struct { w: f32, h: f32 };
@@ -64,7 +71,7 @@ pub fn prepare(arena: std.mem.Allocator, source: []const u8, look: Look, variabl
 
     var out: Drawing = .{ .markup = "" };
     var kept: std.ArrayList(u8) = .empty;
-    var has: struct { xmlns: bool = false, color: bool = false, fill: bool = false, stroke: bool = false } = .{};
+    var has: struct { xmlns: bool = false, color: bool = false, fill: bool = false, stroke: bool = false, font: bool = false } = .{};
     var size: std.ArrayList(u8) = .empty;
     while (nextAttribute(&rest)) |attribute| {
         const name = attribute.name;
@@ -84,6 +91,8 @@ pub fn prepare(arena: std.mem.Allocator, source: []const u8, look: Look, variabl
             out.stretches = std.mem.startsWith(u8, std.mem.trimStart(u8, value, " "), "none");
         } else if (is(name, "xmlns")) {
             has.xmlns = true;
+        } else if (is(name, "font-family")) {
+            has.font = true;
         } else if (is(name, "color")) {
             has.color = true;
         } else if (is(name, "fill")) {
@@ -103,6 +112,9 @@ pub fn prepare(arena: std.mem.Allocator, source: []const u8, look: Look, variabl
     if (!has.color) try appendColor(arena, &kept, "color", look.color);
     if (!has.fill) if (look.fill) |color| try appendColor(arena, &kept, "fill", color);
     if (!has.stroke) if (look.stroke) |color| try appendColor(arena, &kept, "stroke", color);
+    if (!has.font) if (look.font) |family| {
+        if (std.mem.indexOfAny(u8, family, "\"<&") == null) try kept.print(arena, " font-family=\"{s}\"", .{family});
+    };
 
     out.markup = try std.mem.concat(arena, u8, &.{ text[0..start], "<svg", kept.items, rest });
     return out;
@@ -242,6 +254,17 @@ test "an svg gets the colours of the page" {
         "<svg xmlns=\"x\" color=\"rgba(0,0,0,0.500)\" fill=\"rgba(255,0,0,1.000)\" stroke=\"rgba(255,0,0,1.000)\">",
         "<svg fill=\"none\" xmlns=\"x\" stroke=\"blue\">",
         .{ .fill = red, .stroke = red, .on_root = true, .color = .{ .a = 0.5 } },
+    );
+    // Its texts have the page's font, unless it says another.
+    try expectPrepared(
+        "<svg xmlns=\"x\" color=\"rgba(0,0,0,1.000)\" font-family=\"Barlow\"/>",
+        "<svg xmlns=\"x\"/>",
+        .{ .font = "Barlow" },
+    );
+    try expectPrepared(
+        "<svg xmlns=\"x\" font-family=\"Menlo\" color=\"rgba(0,0,0,1.000)\"/>",
+        "<svg xmlns=\"x\" font-family=\"Menlo\"/>",
+        .{ .font = "Barlow" },
     );
     // A page needs no namespace; a file does. What comes first stays.
     try expectPrepared(

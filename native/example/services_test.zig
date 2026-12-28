@@ -473,6 +473,71 @@ test "fonts by the weights of CSS" {
     try expect((try ui.frame("variable-700")).w > (try ui.frame("variable-600")).w);
 }
 
+const Follower = struct {
+    var tip: lib.Element = .{};
+    var shown = false;
+
+    fn page() void {
+        Vapor.Box().id("plot").pos(.relative).width(.px(200)).height(.px(100)).onEvent(.pointermove, follow, .{}).onEvent(.pointerleave, leave, .{}).children({
+            Vapor.Box().ref(&tip).id("tip").pos(.tl(.px(0), .px(0), .absolute)).width(.px(10)).height(.px(10))
+                .background(.hex("#ff0000")).opacity(if (shown) 1 else 0).end();
+        });
+        Vapor.Button(render, .{}).id("render").children({
+            Text("Render").end();
+        });
+    }
+
+    fn follow(event: *Vapor.Event) void {
+        const box = tip.getBoundingClientRect().?;
+        std.debug.assert(box.width == 10);
+        _ = tip.translate3d(.{ .x = event.clientX() + 20, .y = event.clientY() });
+        tip.mutateStyleString("opacity", "1");
+        tip.mutateStyleString("visibility", "visible");
+        tip.mutateStyleString("transition", "opacity 1s");
+    }
+
+    fn leave(_: *Vapor.Event) void {
+        tip.mutateStyleString("opacity", "0");
+        tip.mutateStyleString("visibility", "hidden");
+    }
+
+    fn render() void {
+        shown = !shown;
+    }
+
+    fn isDrawn() !bool {
+        return (try colorIn("tip", 0.5, 0.5)).a > 0;
+    }
+};
+
+test "an element follows the mouse without a render" {
+    Follower.shown = false;
+    try macos.start(.{ .init = struct {
+        fn f() void {
+            Vapor.init(.{});
+            Vapor.Page(.{ .route = "/" }, Follower.page, null);
+        }
+    }.f });
+    defer macos.stop();
+    const plot = try ui.frame("plot");
+    try expect(!try Follower.isDrawn());
+    try ui.moveMouse("plot", .{ 30, 40 });
+    try expect(try Follower.isDrawn());
+    try expectEqual(plot.x * 2 + 50, (try ui.frame("tip")).x);
+    try ui.moveMouse("plot", .{ 60, 10 });
+    try expectEqual(plot.x * 2 + 80, (try ui.frame("tip")).x);
+    try expectEqual(plot.y * 2 + 10, (try ui.frame("tip")).y);
+    try ui.moveMouse("plot", null);
+    try expect(!try Follower.isDrawn());
+
+    // A render keeps it where it is, and its new opacity counts.
+    try ui.click("render");
+    try expect(try Follower.isDrawn());
+    try expectEqual(plot.x * 2 + 80, (try ui.frame("tip")).x);
+    try ui.click("render");
+    try expect(!try Follower.isDrawn());
+}
+
 test "copying" {
     try open(null);
     defer macos.stop();

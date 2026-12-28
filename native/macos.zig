@@ -109,6 +109,9 @@ const Entry = struct {
     painted: ?Painted = null,
     /// What the app set through its `Element`, over the style.
     forced: ?Forced = null,
+    live: ?Live = null,
+    /// Its opacity in the last render, without `live`.
+    rendered_opacity: f32 = 1,
     /// Text on screen, or the value the app last gave a field. Owned.
     text: []const u8 = "",
     has_text: bool = false,
@@ -184,6 +187,19 @@ const Forced = struct {
             .vh => .{ .px = viewport.h * size.value / 100 },
             .deg, .none => null,
         };
+    }
+};
+
+/// Where an app put an element, and how visible it made it, between renders.
+const Live = struct {
+    moved: ?[2]f32 = null,
+    opacity: ?f32 = null,
+    hidden: ?bool = null,
+
+    fn apply(self: *const Live, to: *style.Resolved) void {
+        if (self.moved) |by| to.transform = .{ .x = by[0], .y = by[1], .origin = to.transform.origin };
+        if (self.opacity) |opacity| to.box.opacity = opacity;
+        if (self.hidden == true) to.box.opacity = 0;
     }
 };
 
@@ -469,6 +485,13 @@ fn build(node: *UINode, parent: style.Parent, viewport: style.Viewport) !*Entry 
     const entry = try entryFor(node, kind);
     entry.resolved = style.resolve(node, parent, viewport, entry.hovered);
     if (entry.forced) |*forced| forced.apply(&entry.resolved.layout, viewport);
+    const opacity = entry.resolved.box.opacity;
+    if (entry.live) |*live| {
+        // A render that says something new wins, as in the browser.
+        if (opacity != entry.rendered_opacity) live.* = .{ .moved = live.moved };
+        live.apply(&entry.resolved);
+    }
+    entry.rendered_opacity = opacity;
     if (entry.resolved.text.family) |family| entry.resolved.text.family = try internFamily(family);
     entry.box = .{ .style = entry.resolved.layout };
     entry.destroy = node.on_callbacks[2];
@@ -488,7 +511,7 @@ fn build(node: *UINode, parent: style.Parent, viewport: style.Viewport) !*Entry 
         },
         .image => {
             try updateImage(entry);
-            entry.box.measure = .{ .context = entry, .size = measureImage, .minWidth = narrowestImage };
+            entry.box.measure = .{ .context = entry, .size = measureImage, .minWidth = narrowestImage, .fills = fillsRoom(entry) };
         },
         .box => {
             const inherited: style.Parent = .{ .text = childText(entry.resolved.text), .is_flex = entry.resolved.is_flex };
@@ -1139,6 +1162,8 @@ fn updateImage(entry: *Entry) !void {
     var hasher: std.hash.Wyhash = .init(0);
     hasher.update(source);
     hasher.update(theme);
+    const family = objc.utf8Of(send(id, fontOf(look.text), "familyName", .{}));
+    hasher.update(family);
     for ([_]?Rgba{ look.text.color, look.fill, look.stroke }) |color| {
         if (color) |c| hasher.update(&std.mem.toBytes([4]f32{ @floatFromInt(c.r), @floatFromInt(c.g), @floatFromInt(c.b), c.a })) else hasher.update("none");
     }
@@ -1156,6 +1181,8 @@ fn updateImage(entry: *Entry) !void {
         .fill = if (look.fill) |color| svgColor(color) else null,
         .stroke = if (look.stroke) |color| svgColor(color) else null,
         .on_root = node.type == .Svg,
+        // A file is a page of its own, and inherits no font.
+        .font = if (node.type == .Svg) family else null,
     }, .{ .find = themeVariable }) orelse return reportOnce("no svg", "{s} has no <svg> to show", .{node.uuid});
     const data = send(id, objc.class("NSData"), "dataWithBytes:length:", .{ drawing.markup.ptr, drawing.markup.len });
     const made = send(id, objc.class("NSImage"), "alloc", .{});
@@ -1211,6 +1238,12 @@ fn drawingSize(entry: *const Entry, room: ?f32) svg.Drawing.Size {
         else => null,
     };
     return drawing.size(width, height, room);
+}
+
+fn fillsRoom(entry: *const Entry) bool {
+    const drawing = entry.drawing orelse return false;
+    const box = entry.resolved.layout;
+    return entry.node.type == .Svg and drawing.fills() and box.width == .auto and box.height == .auto;
 }
 
 fn measureImage(context: *anyopaque, room: ?f32) layout.Size {
@@ -1803,6 +1836,8 @@ const elements: Native.Elements = .{
     .setNumber = setElementNumber,
     .bounds = elementBounds,
     .resize = resizeElement,
+    .translate = translateElement,
+    .setStyle = setElementStyle,
     .scrollIntoView = scrollIntoView,
     .focus = focusElement,
     .focused = isElementFocused,
@@ -1937,9 +1972,44 @@ fn resizeElement(element: []const u8, changed: *const Forced.Values) void {
     const entry = host.entries.get(element) orelse return;
     if (entry.forced) |forced| if (std.meta.eql(forced, .of(changed))) return;
     entry.forced = .of(changed);
+    showSoon();
+}
+
+/// Shows what an app set on its elements once the event is handled.
+fn showSoon() void {
     if (host.resized) return;
     host.resized = true;
     dispatch_async_f(&_dispatch_main_q, null, showResized);
+}
+
+fn translateElement(element: []const u8, x: f32, y: f32) void {
+    if (!style.areNumbers(.{ x, y })) return;
+    var live = (host.entries.get(element) orelse return).live orelse Live{};
+    live.moved = .{ x, y };
+    setLive(element, live);
+}
+
+fn setElementStyle(element: []const u8, name: []const u8, value: []const u8) void {
+    var live = (host.entries.get(element) orelse return).live orelse Live{};
+    if (std.mem.eql(u8, name, "opacity")) {
+        const opacity = std.fmt.parseFloat(f32, value) catch return;
+        if (!style.areNumbers(.{opacity})) return;
+        live.opacity = std.math.clamp(opacity, 0, 1);
+    } else if (std.mem.eql(u8, name, "visibility")) {
+        live.hidden = !std.mem.eql(u8, value, "visible");
+    } else {
+        // Nothing here moves or fades over time.
+        if (!std.mem.eql(u8, name, "transition")) reportOnce("element style", "only opacity and visibility can be set on an Element natively, not e.g. {s}", .{name});
+        return;
+    }
+    setLive(element, live);
+}
+
+fn setLive(element: []const u8, live: Live) void {
+    const entry = host.entries.get(element).?;
+    if (entry.live) |old| if (std.meta.eql(old, live)) return;
+    entry.live = live;
+    showSoon();
 }
 
 /// The control in which the element's text is, or the element's own view.
@@ -2135,6 +2205,21 @@ fn hover(view: id, event: id, inside: bool) void {
     show() catch |err| log.err("could not show the hover style: {t}", .{err});
 }
 
+fn mouseMoved(view: id, _: objc.Sel, event: id) callconv(.c) void {
+    const entry = entryOf(view) orelse return;
+    const mouse: MouseData = .read(event);
+    // Every element with a handler is told by its own tracking area.
+    for ([_]EventType{ .pointermove, .mousemove }) |event_type| _ = Native.dispatch(entry.node, event_type, mouse.data(event));
+}
+
+fn wantsMoves(entry: *const Entry) bool {
+    const handlers = entry.node.event_handlers orelse return false;
+    for (handlers.handlers.items) |handler| {
+        if (handler.event_type == .pointermove or handler.event_type == .mousemove) return true;
+    }
+    return false;
+}
+
 fn wantsHover(entry: *const Entry) bool {
     if (entry.resolved.has_hover) return true;
     const handlers = entry.node.event_handlers orelse return false;
@@ -2153,12 +2238,14 @@ fn updateTrackingAreas(view: id, _: objc.Sel) callconv(.c) void {
         send(void, view, "removeTrackingArea:", .{send(id, old, "objectAtIndex:", .{i})});
     }
     const entry = entryOf(view) orelse return;
-    if (!wantsHover(entry)) return;
+    const moves = wantsMoves(entry);
+    if (!moves and !wantsHover(entry)) return;
     const entered_and_exited: usize = 0x01;
+    const moved: usize = if (moves) 0x02 else 0;
     const active_in_key_window: usize = 0x20;
     const in_visible_rect: usize = 0x200;
     const area = send(id, send(id, objc.class("NSTrackingArea"), "alloc", .{}), "initWithRect:options:owner:userInfo:", .{
-        objc.Rect{}, entered_and_exited | active_in_key_window | in_visible_rect, view, @as(?id, null),
+        objc.Rect{}, entered_and_exited | moved | active_in_key_window | in_visible_rect, view, @as(?id, null),
     });
     defer objc.release(area);
     send(void, view, "addTrackingArea:", .{area});
@@ -2182,6 +2269,7 @@ fn hitTest(view: id, _: objc.Sel, point: objc.Point) callconv(.c) ?id {
     const inside = at.x >= 0 and at.y >= 0 and at.x < size.width and at.y < size.height;
     const entry = entryOf(view);
     if (!inside) if (entry) |e| if (e.resolved.box.clip) return null;
+    if (entry) |e| if (e.live) |live| if (live.hidden == true) return null;
 
     const subviews = send(id, view, "subviews", .{});
     var i = send(usize, subviews, "count", .{});
@@ -2336,6 +2424,7 @@ fn makeView() id {
         .{ .name = "mouseUp:", .implementation = &mouseUp, .types = "v@:@" },
         .{ .name = "mouseEntered:", .implementation = &mouseEntered, .types = "v@:@" },
         .{ .name = "mouseExited:", .implementation = &mouseExited, .types = "v@:@" },
+        .{ .name = "mouseMoved:", .implementation = &mouseMoved, .types = "v@:@" },
         .{ .name = "keyDown:", .implementation = &keyDown, .types = "v@:@" },
         .{ .name = "updateTrackingAreas", .implementation = &updateTrackingAreas, .types = "v@:" },
         .{ .name = "resetCursorRects", .implementation = &resetCursorRects, .types = "v@:" },
@@ -2603,6 +2692,29 @@ pub const testing = struct {
         defer objc.poolPop(pool);
         const view = send(?id, host.window, "firstResponder", .{}) orelse return error.NothingFocused;
         send(void, send(id, view, "undoManager", .{}), "undo", .{});
+        try settle();
+    }
+
+    /// Moves the mouse to a point in the element, from its top left. Null
+    /// takes it out of it.
+    pub fn moveMouse(element: []const u8, to: ?[2]f32) !void {
+        const pool = objc.poolPush();
+        defer objc.poolPop(pool);
+        const entry = try find(element);
+        const box = try frame(element);
+        const by = to orelse .{ -1, -1 };
+        const at: objc.Point = .{ .x = box.x + by[0], .y = box.y + by[1] };
+        const moved: usize = 5;
+        const event = send(id, objc.class("NSEvent"), "mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:", .{
+            moved,          send(objc.Point, host.content, "convertPoint:toView:", .{ at, @as(?id, null) }), @as(usize, 0), @as(f64, 0), send(isize, host.window, "windowNumber", .{}),
+            @as(?id, null), @as(isize, 0),                                                                   @as(isize, 0), @as(f32, 0),
+        });
+        if (to == null) {
+            send(void, entry.view, "mouseExited:", .{event});
+        } else {
+            send(void, entry.view, "mouseEntered:", .{event});
+            send(void, entry.view, "mouseMoved:", .{event});
+        }
         try settle();
     }
 
