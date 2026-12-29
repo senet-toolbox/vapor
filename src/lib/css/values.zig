@@ -507,7 +507,7 @@ fn outlineStyleToCSS(outline: Outline, writer: anytype) !void {
     try writeMappedString(Outline, outline, &outline_map, writer);
 }
 
-/// One "<property> <duration>ms <timing>" of a transition list.
+/// One "<property> <duration>ms <timing> <delay>ms" of a transition list.
 fn writeTransitionItem(name: []const u8, style: PackedTransition, first: *bool, writer: *Writer) void {
     if (!first.*) writer.write(", ") catch return;
     first.* = false;
@@ -516,6 +516,10 @@ fn writeTransitionItem(name: []const u8, style: PackedTransition, first: *bool, 
     writer.writeU32(style.duration) catch return;
     writer.write("ms ") catch return;
     writer.write(style.timing.toCss()) catch return;
+    if (style.delay == 0) return;
+    writer.write(" ") catch return;
+    writer.writeU32(style.delay) catch return;
+    writer.write("ms") catch return;
 }
 
 fn transitionStyleToCSS(style: PackedTransition, writer: *Writer) void {

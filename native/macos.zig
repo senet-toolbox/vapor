@@ -136,6 +136,8 @@ const Entry = struct {
     drawing: ?svg.Drawing = null,
     drawn_for: ?u64 = null,
     scaled: bool = false,
+    /// Whether its view was last shown turned.
+    turned: bool = false,
     word_width: ?f32 = null,
     /// Of a text area.
     caret: ?Rgba = null,
@@ -218,7 +220,7 @@ const Live = struct {
     }
 };
 
-const no_name = @TypeOf(Vapor.lib.string_table).null_handle;
+const no_name = style.no_name;
 
 /// What of an entry changes over time.
 const Motion = struct {
@@ -302,6 +304,14 @@ const Host = struct {
     ghosts: std.ArrayList(Ghost) = .empty,
     /// Nothing moves over time: it is there at once.
     still: bool = false,
+    /// The path of the last render. Elements that the next page has as well do
+    /// not move or fade to what they are there.
+    shown_path: u64 = 0,
+    new_page: bool = false,
+    /// Of this render: elements placed beside another, and the others by the
+    /// name in the string table.
+    anchored: std.ArrayList(*Entry) = .empty,
+    anchors: std.AutoHashMapUnmanaged(u32, *Entry) = .empty,
     /// Colours and opacity still change over time, but nothing moves or grows:
     /// Reduce motion is on in System Settings.
     calm: bool = false,
@@ -429,6 +439,8 @@ pub fn stop() void {
     host.under_pointer.deinit(gpa);
     host.moving.deinit(gpa);
     host.leaving.deinit(gpa);
+    host.anchored.deinit(gpa);
+    host.anchors.deinit(gpa);
     host.ghosts.deinit(gpa);
     host.icon_arena.deinit();
     host.scratch.deinit();
@@ -462,6 +474,10 @@ fn render() !void {
     lib.browser_height = size.h;
     _ = try host.history.follow();
     try host.history.render();
+    const path = std.hash.Wyhash.hash(0, host.history.current());
+    host.new_page = path != host.shown_path;
+    host.shown_path = path;
+    defer host.new_page = false;
     pictureLeaving() catch |err| log.err("could not play the exit animations: {t}", .{err});
     lib.Animation.removal_queue.clearRetainingCapacity();
     try show();
@@ -511,6 +527,8 @@ fn show() !void {
     const arena = host.scratch.allocator();
     host.generation +%= 1;
     host.moving.clearRetainingCapacity();
+    host.anchored.clearRetainingCapacity();
+    host.anchors.clearRetainingCapacity();
     if (host.clock == null) host.calm = wantsLessMotion();
 
     const size = contentSize();
@@ -523,6 +541,9 @@ fn show() !void {
     send(void, host.window, "setAppearance:", .{send(?id, objc.class("NSAppearance"), "appearanceNamed:", .{objc.string(appearance)})});
 
     const page = try build(root, .{ .text = .{ .color = colors.text, .family = host.font_family } }, viewport);
+    for (host.anchored.items) |entry| {
+        entry.box.anchor = if (host.anchors.get(entry.resolved.anchored_to)) |anchor| &anchor.box else null;
+    }
     // The page itself scrolls, as a document does.
     page.box.style = .{ .clip_y = true };
     page.resolved.scroll_y = true;
@@ -612,6 +633,12 @@ fn build(node: *UINode, parent: style.Parent, viewport: style.Viewport) !*Entry 
     }
     entry.styled = true;
     entry.box = .{ .style = entry.resolved.layout };
+    if (entry.kind == .box) if (entry.inner) |scroll| {
+        const to = send(objc.Rect, send(id, scroll, "contentView", .{}), "bounds", .{}).origin;
+        entry.box.scrolled = .{ .x = @floatCast(to.x), .y = @floatCast(to.y) };
+    };
+    if (entry.resolved.anchored_to != no_name) try host.anchored.append(gpa, entry);
+    if (entry.resolved.anchor_name != no_name) try host.anchors.put(gpa, entry.resolved.anchor_name, entry);
     entry.destroy = node.on_callbacks[2];
 
     switch (kind) {
@@ -919,8 +946,11 @@ fn place(arena: std.mem.Allocator, entry: *Entry, overlays: *std.ArrayList(*Entr
 fn showEntry(entry: *Entry) layout.Rect {
     const frame = entry.box.frame;
     const transform = entry.resolved.transform;
-    if (transform.turns) reportOnce("rotate", "elements are not rotated yet, e.g. {s}", .{entry.key});
+    if (transform.leans) reportOnce("rotate", "elements are only rotated in the plane of the screen, not e.g. {s}", .{entry.key});
     const shown = transform.apply(frame);
+    const turned = transform.degrees != 0;
+    // The frame of a turned view is not where it was before.
+    if (entry.turned) setTurn(entry, 0);
     setFrame(entry.view, shown);
     if (transform.scales() or entry.scaled) {
         // What is inside keeps its own measures and is drawn at the scale.
@@ -928,8 +958,16 @@ fn showEntry(entry: *Entry) layout.Rect {
         send(void, entry.view, "setBoundsSize:", .{objc.Size{ .width = frame.w, .height = frame.h }});
     }
     placeShadow(entry, shown);
+    if (turned) setTurn(entry, transform.degrees);
+    entry.turned = turned;
     paint(entry);
     return shown;
+}
+
+/// Turns the entry's view around its middle, clockwise.
+fn setTurn(entry: *const Entry, degrees: f32) void {
+    send(void, entry.view, "setFrameCenterRotation:", .{@as(f64, degrees)});
+    if (entry.shadow) |shadow| send(void, shadow, "setFrameCenterRotation:", .{@as(f64, degrees)});
 }
 
 /// Makes `children`, each over its shadow, the subviews of `parent`, back to
@@ -1176,7 +1214,8 @@ fn animationNamed(name: u32) ?*const lib.Animation {
 fn aimMotion(entry: *Entry, moves: *Motion) void {
     moves.goal = entry.resolved;
     const hidden = entry.resolved.layout.hidden;
-    if (moves.fresh or hidden or host.still) {
+    const page_changed = host.new_page and !entry.node.morph;
+    if (moves.fresh or hidden or host.still or page_changed) {
         moves.transitions = .init(&entry.resolved);
     } else {
         var timings: motion.Timings = given: {

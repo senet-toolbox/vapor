@@ -613,7 +613,8 @@ page, with nothing left in memory but what `Vapor.store` kept.
 Covered: boxes, rows and stacks, text and headings, icons, buttons, links and
 routes, SVG (`Svg` and `Graphic`), text fields and `TextArea` with `.bind`,
 forms, scrolling, hover, flex sizes, responsive and text styles, borders,
-shadows, `.layer` patterns and gradients, `.transform` that moves or scales,
+shadows, `.layer` patterns and gradients, `.transform` that moves, scales or
+turns, `Anchor` beside its `.anchorSource`,
 transitions, animations and themes; `fetch` with cookies, timers and intervals,
 `Vapor.store` and `Vapor.load` (kept in the app's preferences), the clipboard,
 `onMount` and `onDestroy`; `Vapor.focus`, and an `Element`'s sizes, scrolling,
@@ -633,7 +634,8 @@ Not covered yet:
 
 - Elements: images, `Html`, tables, video, canvas.
 - Styles: anything written as CSS (`.inlineStyle`, rules for a `.class`),
-  text shadows, blur, rotation, also in animations. An SVG is drawn still,
+  text shadows, blur, and rotation out of the screen's plane (`rotateX`,
+  `rotateY`), also in animations. An SVG is drawn still,
   and colours in it with an alpha are to be written `rgba(...)`, not `#rrggbbaa`.
 - Browser features: `document.cookie`, global listeners, `Element.listen`,
   dragging, `Event.formData`, and your own JS `extern fn`s.

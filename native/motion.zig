@@ -126,7 +126,7 @@ fn mix(comptime T: type, a: T, b: T, part: f32) ?T {
         },
         style.Transform => {
             var out = b;
-            inline for (.{ "x", "y", "x_share", "y_share", "scale_x", "scale_y" }) |name| @field(out, name) = mix(f32, @field(a, name), @field(b, name), part).?;
+            inline for (.{ "x", "y", "x_share", "y_share", "scale_x", "scale_y", "degrees" }) |name| @field(out, name) = mix(f32, @field(a, name), @field(b, name), part).?;
             return out;
         },
         else => comptime unreachable,
@@ -558,7 +558,7 @@ fn showAt(animation: *const Animation, part: f32, viewport: style.Viewport, out:
 
 fn isShown(property: Animation.AnimationType) bool {
     return switch (property) {
-        .rotate, .rotateX, .rotateY, .rotateZ, .skewX, .skewY => false,
+        .rotateX, .rotateY, .skewX, .skewY => false,
         .blur, .brightness, .saturate, .textShadow, .strokeDashoffset => false,
         else => true,
     };
@@ -637,6 +637,7 @@ fn step(transform: *style.Transform, prop: Animation.PropValue) void {
             transform.scale_x *= value;
             transform.scale_y *= value;
         },
+        .rotate, .rotateZ => transform.degrees += value,
         .scaleX => transform.scale_x *= value,
         .scaleY => transform.scale_y *= value,
         else => {},
@@ -771,7 +772,10 @@ test "keyframes" {
     seen = own;
     try expect(play(&back, 175, window, &seen).moving);
     try near(@as(f32, 0.25), seen.box.opacity, 0.001);
-    const spin = Animation.init("spin").prop(.rotate, 0, 360);
+    const spin = Animation.init("spin").prop(.rotate, 0, 360).duration(100);
     seen = own;
-    try std.testing.expectEqual(.rotate, play(&spin, 5, window, &seen).unsupported.?);
+    try std.testing.expectEqual(null, play(&spin, 25, window, &seen).unsupported);
+    try near(@as(f32, 90), seen.transform.degrees, 0.01);
+    const lean = Animation.init("lean").prop(.rotateX, 0, 360);
+    try std.testing.expectEqual(.rotateX, play(&lean, 5, window, &seen).unsupported.?);
 }

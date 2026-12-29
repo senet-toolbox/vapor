@@ -11,6 +11,15 @@ version and are listed with a migration note.
 - Transitions and animations in a Mac window: `.transition`, `.duration`,
   `.animation`, `.animationEnter` and `.animationExit`. With Reduce motion on in
   System Settings, only colours and opacity change over time.
+- `Vapor.Anchor` in a Mac window: placed beside its `.anchorSource`, on the
+  other side when there is no room.
+- `.transform(.rotate(..))` in a Mac window, and in its animations.
+
+### Fixed
+
+- A transition's `delay` was ignored on the web.
+- In a Mac window, a floating box was no wider than its parent, which cut menus
+  wider than what opens them.
 
 ## [4.2.0] — 2026-12-29
 

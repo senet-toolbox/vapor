@@ -5,6 +5,9 @@
 //! Build a tree of `Node`s, call `compute` on the root, read each node's
 //! `frame` (relative to its parent's border box) and `content`.
 //!
+//! Boxes can also be placed beside another one, wherever that is (CSS anchor
+//! positioning).
+//!
 //! Not here: `aspect-ratio`, `position: sticky`, `wrap-reverse`, inline flow.
 
 const std = @import("std");
@@ -13,6 +16,8 @@ pub const Direction = enum { row, column };
 pub const Justify = enum { start, center, end, between, evenly };
 pub const Align = enum { stretch, start, center, end };
 pub const Position = enum { static, relative, absolute, fixed };
+/// The side of its anchor a box goes to: centred on it, or past its corner.
+pub const Placement = enum { none, top, bottom, left, right, top_left, top_right, bottom_left, bottom_right };
 
 /// A width, height or offset. `auto` leaves it to the layout, `fit` is as
 /// large as the content and never stretched.
@@ -85,6 +90,8 @@ pub const Style = struct {
     right: Length = .auto,
     bottom: Length = .auto,
     left: Length = .auto,
+    /// Of a fixed box with an `anchor`, in place of the offsets.
+    placement: Placement = .none,
     /// Content larger than the box is clipped or scrolled, not made room for.
     clip_x: bool = false,
     clip_y: bool = false,
@@ -124,12 +131,19 @@ pub const Node = struct {
     first_child: ?*Node = null,
     last_child: ?*Node = null,
     next_sibling: ?*Node = null,
+    /// What `placement` is about.
+    anchor: ?*const Node = null,
+    /// How far its content is scrolled.
+    scrolled: Point = .{ .x = 0, .y = 0 },
 
     /// Result: where the border box is in the parent's.
     frame: Rect = .{},
     /// Result: how far the content reaches from the border box's corner,
     /// which is what a scrolling box scrolls over.
     content: Size = .{},
+
+    /// Where it is seen in the root, with all scrolling.
+    seen_at: Point = .{ .x = 0, .y = 0 },
 
     cache: [cache_size]CacheEntry = undefined,
     cache_len: u8 = 0,
@@ -163,7 +177,11 @@ pub fn compute(arena: std.mem.Allocator, root: *Node, size: Size) !void {
     root.frame = .{ .w = size.w, .h = size.h };
     _ = try flex(arena, root, .{ .w = size.w, .h = size.h }, size.w, true);
     const viewport: Rect = .{ .w = size.w, .h = size.h };
-    try placeOutOfFlow(arena, root, .{ .x = 0, .y = 0 }, viewport, viewport);
+    var anchored: std.ArrayList(Anchored) = .empty;
+    try placeOutOfFlow(arena, root, .{ .x = 0, .y = 0 }, .{ .x = 0, .y = 0 }, viewport, viewport, &anchored);
+    // Once their anchors have a place. What is in one may be anchored as well.
+    var i: usize = 0;
+    while (i < anchored.items.len) : (i += 1) try placeAnchored(arena, anchored.items[i], viewport, &anchored);
 }
 
 const Item = struct {
@@ -227,12 +245,12 @@ fn alignmentOf(parent: Style, child: Style) Align {
 }
 
 /// The width a box in a column, or out of flow, takes when nothing fixes it:
-/// its content's, but no more than there is.
+/// its content's, but no more than there is, unless the content needs it.
 fn fitWidth(arena: std.mem.Allocator, node: *Node, height: ?f32, available: ?f32) !f32 {
     const widest = (try measured(arena, node, .{ .h = height }, null)).w;
     const room = available orelse return widest;
     if (widest <= room) return widest;
-    return @max(room, if (node.measure != null) narrowestWidth(node) else 0);
+    return @max(room, narrowestWidth(node));
 }
 
 fn flex(arena: std.mem.Allocator, node: *Node, known: Known, available: ?f32, place: bool) std.mem.Allocator.Error!Size {
@@ -536,12 +554,26 @@ fn shift(node: *Node, parent: Known) void {
     } else if (style.bottom.resolve(parent.h)) |y| node.frame.y -= y;
 }
 
-const Point = struct { x: f32, y: f32 };
+pub const Point = struct { x: f32, y: f32 };
+
+/// A box to place beside its anchor.
+const Anchored = struct { node: *Node, parent_origin: Point, parent_scrolled: Point };
 
 /// Places the absolute and fixed boxes under `node`, whose border box is at
 /// `origin`. Rectangles are in the root's coordinates; `containing` is the
-/// padding box of the nearest positioned ancestor.
-fn placeOutOfFlow(arena: std.mem.Allocator, node: *Node, origin: Point, containing: Rect, viewport: Rect) !void {
+/// padding box of the nearest positioned ancestor, and `scrolled` how far the
+/// boxes around `node` are scrolled. Those with an anchor are left for later.
+fn placeOutOfFlow(
+    arena: std.mem.Allocator,
+    node: *Node,
+    origin: Point,
+    scrolled: Point,
+    containing: Rect,
+    viewport: Rect,
+    anchored: *std.ArrayList(Anchored),
+) std.mem.Allocator.Error!void {
+    node.seen_at = .{ .x = origin.x - scrolled.x, .y = origin.y - scrolled.y };
+    const inside: Point = .{ .x = scrolled.x + node.scrolled.x, .y = scrolled.y + node.scrolled.y };
     const border = node.style.border;
     const own: Rect = if (node.style.position == .static) containing else .{
         .x = origin.x + border.left,
@@ -553,6 +585,10 @@ fn placeOutOfFlow(arena: std.mem.Allocator, node: *Node, origin: Point, containi
     while (next) |child| : (next = child.next_sibling) {
         const style = child.style;
         if (style.hidden) continue;
+        if (child.anchor != null and style.position == .fixed and style.placement != .none) {
+            try anchored.append(arena, .{ .node = child, .parent_origin = origin, .parent_scrolled = inside });
+            continue;
+        }
         if (!style.isFlowed()) {
             const box = if (style.position == .fixed) viewport else own;
             const margin = style.margin;
@@ -580,8 +616,88 @@ fn placeOutOfFlow(arena: std.mem.Allocator, node: *Node, origin: Point, containi
             };
             _ = try flex(arena, child, .{ .w = width, .h = tall }, width, true);
         }
-        try placeOutOfFlow(arena, child, .{ .x = origin.x + child.frame.x, .y = origin.y + child.frame.y }, own, viewport);
+        // A fixed box does not scroll with those around it.
+        const child_scrolled: Point = if (style.position == .fixed) .{ .x = 0, .y = 0 } else inside;
+        try placeOutOfFlow(arena, child, .{ .x = origin.x + child.frame.x, .y = origin.y + child.frame.y }, child_scrolled, own, viewport, anchored);
     }
+}
+
+/// Places a box on the side of its anchor it asks for, on the other side when
+/// there is no room, and never out of the window if it fits there.
+fn placeAnchored(arena: std.mem.Allocator, item: Anchored, viewport: Rect, anchored: *std.ArrayList(Anchored)) !void {
+    const node = item.node;
+    const style = node.style;
+    const margin = style.margin;
+    const anchor = node.anchor.?;
+    const at: Rect = .{ .x = anchor.seen_at.x, .y = anchor.seen_at.y, .w = anchor.frame.w, .h = anchor.frame.h };
+
+    const Side = enum { before, middle, after };
+    const wanted: struct { x: Side, y: Side } = switch (style.placement) {
+        .none => unreachable,
+        .top => .{ .x = .middle, .y = .before },
+        .bottom => .{ .x = .middle, .y = .after },
+        .left => .{ .x = .before, .y = .middle },
+        .right => .{ .x = .after, .y = .middle },
+        .top_left => .{ .x = .before, .y = .before },
+        .top_right => .{ .x = .after, .y = .before },
+        .bottom_left => .{ .x = .before, .y = .after },
+        .bottom_right => .{ .x = .after, .y = .after },
+    };
+    const Axis = struct {
+        /// How much room a side has.
+        fn room(side: Side, start: f32, length: f32, window: f32) f32 {
+            return switch (side) {
+                .before => start,
+                .middle => window,
+                .after => window - start - length,
+            };
+        }
+
+        fn flip(side: Side) Side {
+            return switch (side) {
+                .before => .after,
+                .middle => .middle,
+                .after => .before,
+            };
+        }
+
+        /// Where a box of `size`, its margins with it, starts.
+        fn place(side: Side, start: f32, length: f32, size: f32, window: f32) f32 {
+            const free = switch (side) {
+                .before => start - size,
+                .middle => start + (length - size) / 2,
+                .after => start + length,
+            };
+            return @max(0, @min(free, window - size));
+        }
+    };
+
+    const Try = struct { x: Side, y: Side, w: f32 = 0, h: f32 = 0 };
+    const tries = [_]Try{
+        .{ .x = wanted.x, .y = wanted.y },
+        .{ .x = wanted.x, .y = Axis.flip(wanted.y) },
+        .{ .x = Axis.flip(wanted.x), .y = wanted.y },
+        .{ .x = Axis.flip(wanted.x), .y = Axis.flip(wanted.y) },
+    };
+    var chosen: ?Try = null;
+    for (tries) |candidate| {
+        const room_w = Axis.room(candidate.x, at.x, at.w, viewport.w);
+        const room_h = Axis.room(candidate.y, at.y, at.h, viewport.h);
+        var made = candidate;
+        const height = style.height.resolve(room_h);
+        made.w = clampTo(style.width.resolve(room_w) orelse
+            try fitWidth(arena, node, height, @max(0, room_w - margin.along(.row))), style, .row, room_w);
+        made.h = clampTo(height orelse (try measured(arena, node, .{ .w = made.w }, made.w)).h, style, .column, room_h);
+        const fits = made.w + margin.along(.row) <= room_w + 0.01 and made.h + margin.along(.column) <= room_h + 0.01;
+        if (fits or chosen == null) chosen = made;
+        if (fits) break;
+    }
+    const box = chosen.?;
+    const x = Axis.place(box.x, at.x, at.w, box.w + margin.along(.row), viewport.w) + margin.left;
+    const y = Axis.place(box.y, at.y, at.h, box.h + margin.along(.column), viewport.h) + margin.top;
+    node.frame = .{ .x = x - item.parent_origin.x, .y = y - item.parent_origin.y, .w = box.w, .h = box.h };
+    _ = try flex(arena, node, .{ .w = box.w, .h = box.h }, box.w, true);
+    try placeOutOfFlow(arena, node, .{ .x = x, .y = y }, .{ .x = 0, .y = 0 }, viewport, viewport, anchored);
 }
 
 // ── Tests ───────────────────────────────────────────────────────────────────
@@ -830,6 +946,49 @@ test "absolute boxes are placed in the nearest positioned ancestor" {
     // Relative to `middle`, which is 30 below the card's top.
     try expectFrame(badge, 184, -26, 10, 10);
     try expectFrame(overlay, -20, -50, 220, 300);
+}
+
+test "a floating box is as wide as what it holds, however narrow its parent" {
+    var root: Node = .{};
+    var trigger: Node = .{ .style = .{ .position = .relative, .width = .{ .px = 150 }, .height = .{ .px = 30 } } };
+    var menu: Node = .{ .style = .{ .position = .absolute, .left = .{ .px = 0 }, .top = .{ .px = 34 }, .padding = .{ .left = 4, .right = 4 } } };
+    var list: Node = .{ .style = .{ .width = .{ .percent = 100 }, .clip_y = true } };
+    var item: Node = .{ .style = .{ .width = .{ .px = 320 }, .height = .{ .px = 40 } } };
+    trigger.append(&menu);
+    menu.append(&list);
+    list.append(&item);
+    try run(&root, &.{&trigger}, 600, 300);
+    try expectFrame(menu, 0, 34, 328, 40);
+    try expectFrame(item, 0, 0, 320, 40);
+}
+
+test "a box goes beside its anchor, where there is room" {
+    const place = struct {
+        fn place(placement: Placement, x: f32, y: f32, scrolled: f32) !Rect {
+            var root: Node = .{};
+            var scroller: Node = .{ .style = .{ .clip_y = true, .height = .{ .px = 200 } }, .scrolled = .{ .x = 0, .y = scrolled } };
+            var anchor: Node = .{ .style = .{ .width = .{ .px = 20 }, .height = .{ .px = 20 }, .shrink = 0, .margin = .{ .left = x, .top = y } } };
+            var box: Node = .{ .style = .{ .position = .fixed, .placement = placement, .margin = .{ .top = 2 }, .shrink = 0 }, .anchor = &anchor };
+            var inside: Node = .{ .style = .{ .width = .{ .px = 100 }, .height = .{ .px = 50 } } };
+            box.append(&inside);
+            // Before its anchor, and inside what scrolls.
+            scroller.append(&box);
+            scroller.append(&anchor);
+            try run(&root, &.{&scroller}, 300, 200);
+            return box.frame;
+        }
+    }.place;
+    // Under it and centred, then moved to stay in the window.
+    try testing.expectEqual(Rect{ .x = 110, .y = 72, .w = 100, .h = 50 }, try place(.bottom, 150, 50, 0));
+    try testing.expectEqual(Rect{ .x = 0, .y = 72, .w = 100, .h = 50 }, try place(.bottom, 10, 50, 0));
+    // Past the corner.
+    try testing.expectEqual(Rect{ .x = 170, .y = 72, .w = 100, .h = 50 }, try place(.bottom_right, 150, 50, 0));
+    try testing.expectEqual(Rect{ .x = 50, .y = 36, .w = 100, .h = 50 }, try place(.left, 150, 50, 0));
+    // No room below, so above; and no room to the right.
+    try testing.expectEqual(Rect{ .x = 110, .y = 100, .w = 100, .h = 50 }, try place(.bottom, 150, 150, 0));
+    try testing.expectEqual(Rect{ .x = 150, .y = 72, .w = 100, .h = 50 }, try place(.bottom_right, 250, 50, 0));
+    // Where the anchor is seen.
+    try testing.expectEqual(Rect{ .x = 110, .y = 42, .w = 100, .h = 50 }, try place(.bottom, 150, 50, 30));
 }
 
 test "hidden boxes take no room, not even a gap" {

@@ -42,6 +42,34 @@ const Page = struct {
         if (other) Vapor.Box().id("beating").animation("beat").width(.px(40)).height(.px(40)).background(.hex("#ff0000")).end();
     }
 
+    /// Has an element of the first page, looking different.
+    fn second() void {
+        Vapor.Row().id("row").children({
+            Vapor.Box().id("bar").width(.px(300)).height(.px(40)).background(.hex("#0000ff"))
+                .transition(.{ .properties = &.{.width}, .duration = 100, .timing = .linear }).end();
+        });
+    }
+
+    fn turned() void {
+        Vapor.Box().padding(.all(100)).children({
+            Vapor.Box().id("turned").width(.px(100)).height(.px(20)).background(.hex("#0000ff")).transform(.rotate(90)).children({
+                Vapor.Box().id("end").width(.px(20)).height(.px(20)).background(.hex("#ff0000")).end();
+            });
+        });
+        Vapor.Row().padding(.{ .left = 200 }).children({
+            Vapor.Box().id("source").anchorSource("menu").width(.px(40)).height(.px(20)).end();
+            Vapor.Anchor("menu").id("menu").placement(.bottom).zIndex(5).children({
+                Vapor.Box().width(.px(100)).height(.px(30)).background(.hex("#ff0000")).end();
+            });
+            Vapor.Box().id("after").width(.px(40)).height(.px(20)).end();
+        });
+    }
+
+    fn initTurned() void {
+        Vapor.init(.{});
+        Vapor.Page(.{ .route = "/" }, turned, null);
+    }
+
     fn init() void {
         Vapor.init(.{});
         Vapor.Animation.new();
@@ -54,6 +82,7 @@ const Page = struct {
         swapped = false;
         dragged = .{};
         Vapor.Page(.{ .route = "/" }, page, null);
+        Vapor.Page(.{ .route = "/second" }, second, null);
     }
 
     fn show(what: *bool, value: bool) !void {
@@ -221,4 +250,36 @@ test "with Reduce motion on, colours fade and nothing moves" {
     try expectEqual(500, (try ui.frame("panel")).x);
     const panel = try ui.colorAt(510, 90);
     try expect(panel.a > 0.4 and panel.a < 0.6);
+}
+
+test "the next page does not move from what the last one had" {
+    try start();
+    defer macos.stop();
+    ui.play();
+    Vapor.navigate("/second");
+    try ui.settle();
+    try expectEqual(300, (try ui.frame("bar")).w);
+}
+
+test "an element is turned clockwise around its middle" {
+    try macos.start(.{ .width = 600, .height = 400, .init = Page.initTurned });
+    defer macos.stop();
+    // 100 by 20 at 100, 100, so turned it is 20 by 100 at 140, 60.
+    const start_of_it = try ui.colorAt(150, 65);
+    try expect(start_of_it.r > 200 and start_of_it.b < 60);
+    const end_of_it = try ui.colorAt(150, 155);
+    try expect(end_of_it.b > 200 and end_of_it.r < 60);
+    try expectEqual(0, (try ui.colorAt(105, 110)).a);
+}
+
+test "a menu hangs under what it is anchored to and takes no room" {
+    try macos.start(.{ .width = 600, .height = 400, .init = Page.initTurned });
+    defer macos.stop();
+    const source = try ui.frame("source");
+    const menu = try ui.frame("menu");
+    try expectEqual(source.x + 20 - 50, menu.x);
+    try expectEqual(source.y + 20, menu.y);
+    try expectEqual(100, menu.w);
+    try expectEqual(source.x + 40, (try ui.frame("after")).x);
+    try expect((try ui.colorAt(menu.x + 5, menu.y + 5)).r > 200);
 }

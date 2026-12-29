@@ -1035,6 +1035,17 @@ fn transitionBox(width: f32) void {
         .end();
 }
 
+/// The same with a delay, which must not play on the next page either.
+fn delayBox(width: f32) void {
+    Box()
+        .id("delay-box")
+        .width(.px(width))
+        .height(.px(20))
+        .background(.hex("#339966"))
+        .transition(.{ .properties = &.{.width}, .duration = 100, .timing = .linear, .delay = 400 })
+        .end();
+}
+
 /// Opts in to animating across pages too.
 fn morphBox(width: f32) void {
     Box()
@@ -1056,6 +1067,7 @@ fn transitionPage() void {
         });
         transitionBox(if (transition_wide) 300 else 60);
         morphBox(60);
+        delayBox(if (transition_wide) 300 else 60);
         // `.duration` alone animates how it looks, not its size.
         Box()
             .id("duration-box")
@@ -1158,6 +1170,7 @@ fn transitionPageB() void {
         });
         transitionBox(400);
         morphBox(400);
+        delayBox(400);
     });
 }
 

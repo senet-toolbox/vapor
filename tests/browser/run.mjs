@@ -854,6 +854,37 @@ const tests = {
     assert(!seen.some((w) => w > 60 && w < 400), `width animated across the navigation: ${seen.join(" ")}`);
   },
 
+  async "a transition waits for its delay, but not on the next page"(p) {
+    await p.goto("/transition");
+    await p.waitFor(`document.getElementById("delay-box")?.getBoundingClientRect().width === 60`, "the narrow box");
+    // Its width every frame until 900ms after the click, with the time.
+    const sample = () => p.evaluate(`new Promise((done) => {
+      const out = []; const t0 = performance.now();
+      const tick = () => {
+        const e = document.getElementById("delay-box");
+        out.push([Math.round(performance.now() - t0), e ? Math.round(e.getBoundingClientRect().width) : -1]);
+        if (performance.now() - t0 < 900) requestAnimationFrame(tick); else done(out);
+      };
+      requestAnimationFrame(tick);
+    })`);
+    let sampling = sample();
+    await p.click("transition-toggle");
+    let seen = await sampling;
+    const moved = seen.find(([, w]) => w !== 60);
+    assert(moved && moved[0] >= 350, `it moved after ${moved?.[0]}ms, not 400`);
+    assertEqual(seen.at(-1)[1], 300, "the width after the delay and the transition");
+    await p.click("transition-toggle");
+    await p.waitFor(`document.getElementById("delay-box").getBoundingClientRect().width === 60`, "the narrow box again");
+    sampling = sample();
+    await p.click("transition-to-b");
+    seen = await sampling;
+    assertEqual(await p.evaluate("location.pathname"), "/transition-b", "path after the link");
+    const arrived = seen.findIndex(([, w]) => w === 400);
+    assert(arrived >= 0 && seen[arrived][0] < 350, `it took the next page's width after ${seen[arrived]?.[0]}ms`);
+    assert(!seen.some(([, w]) => w > 60 && w < 400), `it moved across the navigation: ${seen.map(([, w]) => w).join(" ")}`);
+    assert(seen.slice(arrived).every(([, w]) => w === 400), "it went back after the navigation");
+  },
+
   async "an element the next page reuses drops the inline style it no longer has"(p) {
     // Its classes the same or not, the reused element kept page A's inline
     // style on page B, where its node has none.

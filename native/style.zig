@@ -12,6 +12,7 @@ const Types = Vapor.Types;
 const lib = Vapor.lib;
 pub const Rgba = Types.Rgba;
 pub const UINode = lib.Native.UINode;
+pub const no_name = @TypeOf(lib.string_table).null_handle;
 
 /// How a node is shown.
 /// A `field` is one line of text to type in, an `area` any number.
@@ -29,15 +30,23 @@ pub const Transform = struct {
     scale_y: f32 = 1,
     /// The point that stays in place when scaling, in parts of its size.
     origin: [2]f32 = .{ 0.5, 0.5 },
-    /// It is also turned, which is not shown.
-    turns: bool = false,
+    /// Clockwise.
+    degrees: f32 = 0,
+    /// It is also turned out of the screen's plane, which is not shown.
+    leans: bool = false,
 
+    /// Where it is, before it is turned around its middle.
     pub fn apply(self: Transform, frame: layout.Rect) layout.Rect {
         const w = frame.w * self.scale_x;
         const h = frame.h * self.scale_y;
+        // From the point it turns around to its middle, before and after.
+        const across = w * (0.5 - self.origin[0]);
+        const down = h * (0.5 - self.origin[1]);
+        const sin = @sin(std.math.degreesToRadians(self.degrees));
+        const cos = @cos(std.math.degreesToRadians(self.degrees));
         return .{
-            .x = frame.x + self.x + self.x_share * frame.w + (frame.w - w) * self.origin[0],
-            .y = frame.y + self.y + self.y_share * frame.h + (frame.h - h) * self.origin[1],
+            .x = frame.x + self.x + self.x_share * frame.w + (frame.w - w) * self.origin[0] + across * cos - down * sin - across,
+            .y = frame.y + self.y + self.y_share * frame.h + (frame.h - h) * self.origin[1] + across * sin + down * cos - down,
             .w = w,
             .h = h,
         };
@@ -69,11 +78,19 @@ pub const Transform = struct {
             },
             .scaleX => self.scale_x *= from.scale_size,
             .scaleY => self.scale_y *= from.scale_size,
-            .rotate, .rotateX, .rotateY => self.turns = self.turns or from.deg != 0,
-            .rotateXYZ => self.turns = self.turns or from.x != 0 or from.y != 0 or from.z != 0,
+            .rotate => self.degrees += numberOr0(from.deg),
+            .rotateX, .rotateY => self.leans = self.leans or from.deg != 0,
+            .rotateXYZ => {
+                self.degrees += numberOr0(from.z);
+                self.leans = self.leans or from.x != 0 or from.y != 0;
+            },
         };
     }
 };
+
+fn numberOr0(value: f32) f32 {
+    return if (std.math.isFinite(value)) value else 0;
+}
 
 /// What the text inside an element looks like. Children inherit it.
 pub const Text = struct {
@@ -183,6 +200,10 @@ pub const Resolved = struct {
     /// Placed in the window rather than in its parent, above the page.
     overlay: bool = false,
     has_hover: bool = false,
+    /// The name others find it by to be placed beside it, and the one it is
+    /// placed beside, in the string table.
+    anchor_name: u32 = no_name,
+    anchored_to: u32 = no_name,
     /// Whether its children are laid out by flexbox; if not it is a block.
     is_flex: bool = false,
 
@@ -209,7 +230,7 @@ pub fn isSupported(element: Types.ElementType) bool {
         .Hooks, .HooksCtx, .Bind, .Form, .FieldSet, .List, .ListItem => true,
         .Button, .CtxButton, .ButtonCycle, .SubmitButton, .Link, .RedirectLink => true,
         .Text, .TextFmt, .Heading, .Header, .Label, .Code, .Span, .Icon => true,
-        .TextField, .TextArea, .Spacer, .Noop, .Svg, .Graphic => true,
+        .TextField, .TextArea, .Spacer, .Noop, .Svg, .Graphic, .Anchor => true,
         else => false,
     };
 }
@@ -266,7 +287,17 @@ pub fn resolve(node: *const UINode, parent: Parent, viewport: Viewport, hovered:
     out.layout.border = out.box.border;
     if (groups.layout_ptr) |packed_layout| applyLayout(packed_layout, parent, viewport, false, &out);
     for (screens.slice()) |screen| applyLayout(screen.layout, parent, viewport, true, &out);
-    if (groups.position_ptr) |position| applyPosition(position, &out);
+    if (groups.position_ptr) |position| {
+        applyPosition(position, &out);
+        out.anchor_name = position.anchor_name_handle;
+        if (node.type == .Anchor) out.anchored_to = position.position_anchor_handle;
+    }
+    if (groups.layout_ptr) |packed_layout| if (packed_layout.placement != .none) {
+        out.layout.placement = std.meta.stringToEnum(layout.Placement, @tagName(packed_layout.placement)).?;
+        out.layout.position = .fixed;
+        out.overlay = true;
+        if (groups.position_ptr) |position| out.z_index = @max(0, position.z_index);
+    };
     if (node.layer != .none) out.overlay = true;
     return out;
 }
