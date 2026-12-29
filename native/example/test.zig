@@ -143,6 +143,7 @@ test "the theme switches" {
 
 test {
     _ = @import("motion_test.zig");
+    _ = @import("scroll_test.zig");
     _ = @import("services_test.zig");
     _ = @import("text_area_test.zig");
 }

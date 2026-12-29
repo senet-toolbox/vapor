@@ -6,6 +6,11 @@ version and are listed with a migration note.
 
 ## [Unreleased]
 
+### Fixed
+
+- In a Mac window, the wheel over a scrolling box that had nothing to scroll, or
+  was at its end, moved nothing. The box around it now goes on, as in a browser.
+
 ## [4.3.0] — 2026-12-29
 
 ### Added

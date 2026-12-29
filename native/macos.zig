@@ -290,6 +290,8 @@ const Host = struct {
     pointing: bool = false,
     /// What is under the mouse may have changed without it moving.
     scrolled: bool = false,
+    /// The scroll view a swipe on the trackpad moves; may be gone.
+    scrolling: ?id = null,
     /// An `Element` changed a size, which is not on screen yet.
     resized: bool = false,
     showing: bool = false,
@@ -1124,7 +1126,10 @@ fn appendText(out: *std.ArrayList(u8), node: *UINode) !void {
 fn updateScrolling(entry: *Entry) void {
     const scrolls = entry.resolved.scroll_x or entry.resolved.scroll_y;
     if (scrolls and entry.document == null) {
-        const scroll = objc.new("NSScrollView");
+        // The page has nothing around it to scroll.
+        const scroll = if (entry.parent == null) objc.new("NSScrollView") else send(id, objc.subclass("VaporScroll", "NSScrollView", &.{
+            .{ .name = "scrollWheel:", .implementation = &boxScrolled, .types = "v@:@" },
+        }), "new", .{});
         // Or the page moves down by the title bar when the window is resized.
         send(void, scroll, "setAutomaticallyAdjustsContentInsets:", .{objc.no});
         const document = makeView();
@@ -1154,6 +1159,55 @@ fn updateScrolling(entry: *Entry) void {
         .w = if (entry.resolved.scroll_x) @max(frame.w, entry.box.content.w) else frame.w,
         .h = if (entry.resolved.scroll_y) @max(frame.h, entry.box.content.h) else frame.h,
     });
+}
+
+/// As in a browser: a box that cannot go further that way, or has nothing to
+/// scroll, leaves it to the one around it. A swipe on a trackpad stays with
+/// the box it began on.
+fn boxScrolled(scroll: id, _: objc.Sel, event: id) callconv(.c) void {
+    const began: usize = 1 << 0;
+    const may_begin: usize = 1 << 5;
+    const phase = send(usize, event, "phase", .{});
+    const goes_on = (phase | send(usize, event, "momentumPhase", .{})) != 0 and phase & (began | may_begin) == 0;
+    const target = kept: {
+        // It may be gone since.
+        if (goes_on) if (host.scrolling) |last| {
+            var around: ?id = scroll;
+            while (around) |box| : (around = scrollAround(box)) if (box == last) break :kept last;
+        };
+        break :kept scrollFor(scroll, event) orelse return;
+    };
+    host.scrolling = target;
+    // Not through `scrollWheel:`, where it would look for one again.
+    objc.sendSuperWith(void, target, "NSScrollView", "scrollWheel:", event);
+}
+
+/// The scroll view that moves: the first that can go that way, or else the
+/// first with more than it shows, which bounces.
+fn scrollFor(inner: id, event: id) ?id {
+    const dx = send(f64, event, "scrollingDeltaX", .{});
+    const dy = send(f64, event, "scrollingDeltaY", .{});
+    const sideways = @abs(dx) > @abs(dy);
+    const by = if (sideways) dx else dy;
+    var bounces: ?id = null;
+    var around: ?id = inner;
+    while (around) |box| : (around = scrollAround(box)) {
+        const shown = send(objc.Rect, send(id, box, "contentView", .{}), "bounds", .{});
+        const all = send(objc.Rect, send(id, box, "documentView", .{}), "frame", .{}).size;
+        const before = if (sideways) shown.origin.x else shown.origin.y;
+        const after = if (sideways) all.width - before - shown.size.width else all.height - before - shown.size.height;
+        const slack = 0.5;
+        if (before <= slack and after <= slack) continue;
+        // A finger put down, which has not moved yet.
+        if (by == 0 or (by > 0 and before > slack) or (by < 0 and after > slack)) return box;
+        if (bounces == null) bounces = box;
+    }
+    return bounces;
+}
+
+fn scrollAround(view: id) ?id {
+    const outer = send(?id, view, "superview", .{}) orelse return null;
+    return send(?id, outer, "enclosingScrollView", .{});
 }
 
 // ── Motion ──────────────────────────────────────────────────────────────────
@@ -3275,6 +3329,28 @@ pub const testing = struct {
         send(void, send(id, view, "undoManager", .{}), "undo", .{});
         try settle();
     }
+
+    /// Turns the mouse wheel over the element, down by `by`. With a `phase` it
+    /// is a swipe on a trackpad: 1 begins it, 2 goes on, 4 ends it.
+    pub fn scroll(element: []const u8, by: i32, phase: i64) !void {
+        const pool = objc.poolPush();
+        defer objc.poolPop(pool);
+        const pixels: u32 = 0;
+        const wheel = CGEventCreateScrollWheelEvent(null, pixels, 1, -by) orelse return error.NoEvent;
+        defer CFRelease(wheel);
+        const scroll_phase: u32 = 99;
+        CGEventSetIntegerValueField(wheel, scroll_phase, phase);
+        const view = (try find(element)).view;
+        send(void, view, "scrollWheel:", .{send(id, objc.class("NSEvent"), "eventWithCGEvent:", .{wheel})});
+        // AppKit moves it over the next few frames.
+        const until = services.now() + 250;
+        while (services.now() < until) _ = CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.02, 0);
+        try settle();
+    }
+
+    extern "c" fn CGEventCreateScrollWheelEvent(source: ?*anyopaque, unit: u32, wheels: u32, by: i32, ...) ?*anyopaque;
+    extern "c" fn CGEventSetIntegerValueField(event: *anyopaque, field: u32, value: i64) void;
+    extern "c" fn CFRelease(object: *anyopaque) void;
 
     /// Moves the mouse to a point in the element, from its top left. Null
     /// takes it out of the window.
