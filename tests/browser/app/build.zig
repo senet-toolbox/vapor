@@ -74,11 +74,13 @@ pub fn build(b: *std.Build) void {
     // The same app as a Mac program; CI builds it to test `addMacApp`.
     _ = @import("vapor").addMacApp(b, .{
         .name = "browser_test_app",
+        .title = "Browser & Test",
         .root_source_file = b.path("src/main.zig"),
         .config = b.path("src/config.zig"),
         .theme = b.path("src/Theme.zig"),
         .optimize = optimize,
         .files = &.{"assets"},
+        .bundle = .{ .id = "test.vapor.browser", .icon = b.path("icon.png") },
         .imports = &.{.{ .name = "keystone", .from = .{ .package = "vapor" } }},
     });
 

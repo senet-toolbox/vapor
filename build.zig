@@ -451,6 +451,20 @@ pub const MacAppOptions = struct {
     base_url: ?[]const u8 = null,
     /// What the app imports besides vapor, theme and config.
     imports: []const MacImport = &.{},
+    /// Makes a release build an app to open from Finder as well.
+    bundle: ?MacBundle = null,
+};
+
+/// The `.app` of a release build, zig-out/macos/<title>.app.
+pub const MacBundle = struct {
+    /// Unique to the app and the same forever, such as "com.example.my-app":
+    /// macOS keeps the app's settings and permissions under it.
+    id: []const u8,
+    /// Numbers with dots, such as "1.2.0".
+    version: []const u8 = "1.0.0",
+    /// A square PNG of 1024 pixels or more, or an .icns file. Null is the plain
+    /// icon macOS gives an app without one.
+    icon: ?std.Build.LazyPath = null,
 };
 
 /// A module the app imports. A web build's modules are made for wasm, so the
@@ -600,7 +614,69 @@ pub fn addMacApp(b: *std.Build, options: MacAppOptions) ?MacApp {
     const install = b.addInstallArtifact(exe, .{ .dest_dir = .{ .override = .{ .custom = "macos" } } });
     build_step.dependOn(&install.step);
     run_step.dependOn(&b.addRunArtifact(exe).step);
+    if (options.bundle) |bundle| if (optimize != .debug) {
+        build_step.dependOn(addMacBundle(b, dependency, exe, options.title orelse options.name, bundle));
+    };
     return .{ .exe = exe, .app = app, .vapor = vapor, .dependency = dependency };
+}
+
+fn addMacBundle(
+    b: *std.Build,
+    dependency: *std.Build.Dependency,
+    exe: *std.Build.Step.Compile,
+    title: []const u8,
+    bundle: MacBundle,
+) *std.Build.Step {
+    const folder = b.fmt("{s}.app", .{title});
+    // The app runs on what it was built for, and newer.
+    const oldest = exe.root_module.resolved_target.?.result.os.version_range.semver.min;
+    const plist = b.addWriteFiles().add("Info.plist", b.fmt(
+        \\<?xml version="1.0" encoding="UTF-8"?>
+        \\<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+        \\<plist version="1.0">
+        \\<dict>
+        \\  <key>CFBundleName</key><string>{[title]s}</string>
+        \\  <key>CFBundleDisplayName</key><string>{[title]s}</string>
+        \\  <key>CFBundleExecutable</key><string>{[exe]s}</string>
+        \\  <key>CFBundleIdentifier</key><string>{[id]s}</string>
+        \\  <key>CFBundleShortVersionString</key><string>{[version]s}</string>
+        \\  <key>CFBundleVersion</key><string>{[version]s}</string>
+        \\  <key>CFBundlePackageType</key><string>APPL</string>
+        \\  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+        \\{[icon]s}  <key>LSMinimumSystemVersion</key><string>{[oldest]f}</string>
+        \\  <key>NSPrincipalClass</key><string>NSApplication</string>
+        \\  <key>NSHighResolutionCapable</key><true/>
+        \\  <key>NSAppTransportSecurity</key>
+        \\  <dict><key>NSAllowsLocalNetworking</key><true/></dict>
+        \\</dict>
+        \\</plist>
+        \\
+    , .{
+        .title = xmlText(b, title),
+        .exe = xmlText(b, exe.name),
+        .id = xmlText(b, bundle.id),
+        .version = xmlText(b, bundle.version),
+        .icon = if (bundle.icon == null) "" else "  <key>CFBundleIconFile</key><string>AppIcon</string>\n",
+        .oldest = oldest,
+    }));
+
+    const make = b.addSystemCommand(&.{"/bin/sh"});
+    make.setName(b.fmt("make {s}", .{folder}));
+    make.addFileArg(dependency.path("native/bundle.sh"));
+    make.addFileArg(exe.getEmittedBin());
+    make.addFileArg(plist);
+    const made = make.addOutputDirectoryArg(folder);
+    if (bundle.icon) |icon| make.addFileArg(icon);
+    return &b.addInstallDirectory(.{
+        .source_dir = made,
+        .install_dir = .{ .custom = "macos" },
+        .install_subdir = folder,
+    }).step;
+}
+
+fn xmlText(b: *std.Build, text: []const u8) []const u8 {
+    const no_amp = std.mem.replaceOwned(u8, b.allocator, text, "&", "&amp;") catch @panic("OOM");
+    return std.mem.replaceOwned(u8, b.allocator, no_amp, "<", "&lt;") catch @panic("OOM");
 }
 
 /// `paths`, with what is in a folder instead of the folder.

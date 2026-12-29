@@ -6,6 +6,12 @@ version and are listed with a migration note.
 
 ## [Unreleased]
 
+### Added
+
+- `addMacApp` takes `bundle`, and a release build then also makes an app to open
+  from Finder, `zig-out/macos/<title>.app`, with a name, version and icon. The
+  icon is a PNG of 1024 pixels, or an .icns file.
+
 ## [4.0.0] — 2026-12-28
 
 ### Breaking

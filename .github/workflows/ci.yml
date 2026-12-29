@@ -69,7 +69,12 @@ jobs:
       # An app that is a package of its own, through `addMacApp`.
       - name: Build an app as a Mac program
         working-directory: tests/browser/app
-        run: zig build macos
+        run: |
+          zig build macos
+          zig build macos --release=safe
+          plutil -lint "zig-out/macos/Browser & Test.app/Contents/Info.plist"
+          codesign --verify --strict "zig-out/macos/Browser & Test.app"
+          test -s "zig-out/macos/Browser & Test.app/Contents/Resources/AppIcon.icns"
 
   # The DOM end to end: builds tests/browser/app against this checkout and
   # drives it in headless Chrome (preinstalled on ubuntu-latest).

@@ -583,6 +583,27 @@ What a page gets from `template.html` and the server, a window needs to be told:
     .base_url = "https://example.com",
 ```
 
+A release build also makes an app to open from Finder and keep in the Dock,
+`zig-out/macos/My App.app`, if you say what it is:
+
+```zig
+    .title = "My App",
+    .bundle = .{
+        // Never change it: macOS keeps the app's settings under this name.
+        .id = "com.example.my-app",
+        .version = "1.2.0",
+        // Square, 1024 pixels or more, with the rounded shape and the margin that
+        // Mac icons have.
+        .icon = b.path("macos/icon.png"),
+    },
+```
+
+`metal vapor release --mac`, or `zig build macos --release=safe`, makes it. It
+is not signed by a developer, so another Mac warns before it opens it, and it
+runs on the kind of Mac it was built on, with the same macOS or a newer one. What
+the app stored under `metal vapor run --mac` is not in it: that is a program of
+its own to macOS.
+
 Covered: boxes, rows and stacks, text and headings, icons, buttons, links and
 routes, SVG (`Svg` and `Graphic`), text fields and `TextArea` with `.bind`,
 forms, scrolling, hover, flex sizes, responsive and text styles, borders,
