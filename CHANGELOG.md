@@ -6,6 +6,8 @@ version and are listed with a migration note.
 
 ## [Unreleased]
 
+## [4.2.0] — 2026-12-29
+
 ### Added
 
 - `addMacApp`'s `bundle` takes `helpers`: programs the app starts itself, which go
