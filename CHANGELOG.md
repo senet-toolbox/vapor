@@ -6,6 +6,8 @@ version and are listed with a migration note.
 
 ## [Unreleased]
 
+## [4.0.0] — 2026-12-28
+
 ### Breaking
 
 - Needs Zig 0.17.0. In an app's build.zig:
@@ -18,6 +20,8 @@ version and are listed with a migration note.
 
   In its code, `x ** n` is gone (`@splat`), and `@typeInfo(T).@"struct".fields`
   is `field_names` and `field_types`. `zig fmt` renames `@intFromEnum`.
+- The style fields `letter_spacing` and `line_height` are `f32`, and
+  `direction` is optional: null leaves it to the element.
 
 ### Added
 

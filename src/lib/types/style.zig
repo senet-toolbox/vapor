@@ -333,7 +333,7 @@ pub const Style = struct {
         if (override.id != null) result.id = override.id;
         if (override.style_id != null) result.style_id = override.style_id;
         if (override.position != null) result.position = override.position;
-        if (override.direction != .row) result.direction = override.direction;
+        if (override.direction != null) result.direction = override.direction;
         if (override.size != null) result.size = override.size;
         if (override.padding != null) result.padding = override.padding;
         if (override.margin != null) result.margin = override.margin;
@@ -366,7 +366,7 @@ pub const Style = struct {
         if (target.id != null) self.id = target.id;
         if (target.style_id != null) self.style_id = target.style_id;
         if (target.position != null) self.position = target.position;
-        if (target.direction != .row) self.direction = target.direction;
+        if (target.direction != null) self.direction = target.direction;
         if (target.size != null) self.size = target.size;
         if (target.padding != null) self.padding = target.padding;
         if (target.margin != null) self.margin = target.margin;

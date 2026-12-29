@@ -2029,3 +2029,13 @@ test "transition properties are written with their CSS names" {
         }
     }
 }
+
+test "merging styles keeps the direction the override leaves out" {
+    const Style = @import("vapor").Types.Style;
+    const base: Style = .{ .direction = .column };
+    try std.testing.expectEqual(.column, base.merge(.{ .child_gap = 8 }).direction.?);
+    try std.testing.expectEqual(.row, base.merge(.{ .direction = .row }).direction.?);
+    var extended = base;
+    extended.extend(.{ .child_gap = 8 });
+    try std.testing.expectEqual(.column, extended.direction.?);
+}
