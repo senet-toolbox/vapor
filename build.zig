@@ -783,9 +783,20 @@ fn addMacos(
             .imports = imports,
         }),
     });
-    test_step.dependOn(&b.addRunArtifact(tests).step);
+    const motion_tests = b.addTest(.{
+        .name = "native-motion-tests",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("native/motion.zig"),
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{.{ .name = "vapor", .module = vapor }},
+        }),
+    });
     const tests_step = b.step("macos-test", "Test the AppKit host");
-    tests_step.dependOn(&b.addRunArtifact(tests).step);
+    for ([_]*std.Build.Step.Compile{ tests, motion_tests }) |made| {
+        test_step.dependOn(&b.addRunArtifact(made).step);
+        tests_step.dependOn(&b.addRunArtifact(made).step);
+    }
 }
 
 /// Fails the check if a file under `src/` is missing from `src/check.zig`,

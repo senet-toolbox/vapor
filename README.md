@@ -613,12 +613,17 @@ page, with nothing left in memory but what `Vapor.store` kept.
 Covered: boxes, rows and stacks, text and headings, icons, buttons, links and
 routes, SVG (`Svg` and `Graphic`), text fields and `TextArea` with `.bind`,
 forms, scrolling, hover, flex sizes, responsive and text styles, borders,
-shadows, `.layer` patterns and gradients, `.transform` that moves or scales, and
-themes; `fetch` with cookies, timers and intervals,
+shadows, `.layer` patterns and gradients, `.transform` that moves or scales,
+transitions, animations and themes; `fetch` with cookies, timers and intervals,
 `Vapor.store` and `Vapor.load` (kept in the app's preferences), the clipboard,
 `onMount` and `onDestroy`; `Vapor.focus`, and an `Element`'s sizes, scrolling,
 cursor, selection, text and `mutateAttribute`, `translate3d`, and
-`mutateStyleString` with `opacity` or `visibility`.
+`mutateStyleString` with `opacity`, `visibility` or `transition`.
+
+An element with an `.animationExit` leaves the page at once, and what was around
+it closes up; a picture of it plays the animation above the page. In a browser it
+keeps its place until the animation ends. With Reduce motion on in System
+Settings colours and opacity still fade, but nothing slides, grows or scales.
 
 `TextArea` tells the app of every key before it types it, so an editor's
 `preventDefault` works; a `TextField` only of Enter, Escape, Tab, Backspace and
@@ -628,7 +633,7 @@ Not covered yet:
 
 - Elements: images, `Html`, tables, video, canvas.
 - Styles: anything written as CSS (`.inlineStyle`, rules for a `.class`),
-  text shadows, blur, rotation, transitions, animations. An SVG is drawn still,
+  text shadows, blur, rotation, also in animations. An SVG is drawn still,
   and colours in it with an alpha are to be written `rgba(...)`, not `#rrggbbaa`.
 - Browser features: `document.cookie`, global listeners, `Element.listen`,
   dragging, `Event.formData`, and your own JS `extern fn`s.

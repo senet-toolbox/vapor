@@ -24,11 +24,18 @@ pub const Length = union(enum) {
 
     /// In pixels, or null when it is not fixed: percentages of an unknown
     /// size are automatic, as in CSS.
-    fn resolve(self: Length, of: ?f32) ?f32 {
+    pub fn resolve(self: Length, of: ?f32) ?f32 {
         return switch (self) {
             .auto, .fit => null,
             .px => |value| value,
             .percent => |value| if (of) |size| size * value / 100 else null,
+        };
+    }
+
+    pub fn number(self: Length) ?f32 {
+        return switch (self) {
+            .auto, .fit => null,
+            .px, .percent => |value| value,
         };
     }
 };

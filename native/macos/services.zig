@@ -85,6 +85,11 @@ pub fn after(ms: u32, token: usize) void {
     dispatch_after_f(when, &_dispatch_main_q, @ptrFromInt(token), timeCame);
 }
 
+/// Calls `work` on the main thread in `ms` milliseconds.
+pub fn later(ms: u32, work: *const fn (?*anyopaque) callconv(.c) void) void {
+    dispatch_after_f(dispatch_time(0, @as(i64, ms) * std.time.ns_per_ms), &_dispatch_main_q, null, work);
+}
+
 fn timeCame(context: ?*anyopaque) callconv(.c) void {
     if (!running) return;
     const pool = objc.poolPush();

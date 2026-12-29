@@ -18,6 +18,7 @@ const std = @import("std");
 const Vapor = @import("vapor");
 const layout = @import("layout.zig");
 const style = @import("style.zig");
+const motion = @import("motion.zig");
 const objc = @import("macos/objc.zig");
 const services = @import("macos/services.zig");
 const Icons = @import("icons.zig").Icons;
@@ -115,6 +116,13 @@ const Entry = struct {
     /// What the app set through its `Element`, over the style.
     forced: ?Forced = null,
     live: ?Live = null,
+    /// Made once it has a transition or an animation.
+    motion: ?*Motion = null,
+    /// The exit animation's name in the string table.
+    exit: u32 = no_name,
+    parent: ?*Entry = null,
+    /// `resolved` is from a render before this one.
+    styled: bool = false,
     /// Its opacity in the last render, without `live`.
     rendered_opacity: f32 = 1,
     /// Text on screen, or the value the app last gave a field. Owned.
@@ -200,11 +208,51 @@ const Live = struct {
     moved: ?[2]f32 = null,
     opacity: ?f32 = null,
     hidden: ?bool = null,
+    /// In place of the style's `transition`.
+    transition: ?motion.Timings = null,
 
     fn apply(self: *const Live, to: *style.Resolved) void {
         if (self.moved) |by| to.transform = .{ .x = by[0], .y = by[1], .origin = to.transform.origin };
         if (self.opacity) |opacity| to.box.opacity = opacity;
         if (self.hidden == true) to.box.opacity = 0;
+    }
+};
+
+const no_name = @TypeOf(Vapor.lib.string_table).null_handle;
+
+/// What of an entry changes over time.
+const Motion = struct {
+    transitions: motion.Transitions,
+    /// What the app asked for, which the transitions go to.
+    goal: style.Resolved,
+    /// The element was not there or hidden, so it has nothing to come from.
+    fresh: bool,
+    /// The running animation's name in the string table, and when it began.
+    animation: u32 = no_name,
+    began: f64 = 0,
+};
+
+/// A picture of an element that is gone, while its exit animation plays. It is
+/// above the page, and what was around the element closes up at once.
+const Ghost = struct {
+    entry: *Entry,
+    animation: u32,
+    began: f64 = 0,
+    /// The shadow behind it, and itself.
+    pictures: [2]?Picture = .{ null, null },
+    /// Where it was in the window, whole.
+    at: layout.Rect,
+    was: style.Resolved,
+    /// Where it was in its parent, before its transform.
+    frame: layout.Rect,
+
+    const Picture = struct { view: id, at: layout.Rect };
+
+    fn drop(self: *const Ghost) void {
+        for (self.pictures) |maybe| if (maybe) |picture| {
+            send(void, picture.view, "removeFromSuperview", .{});
+            objc.release(picture.view);
+        };
     }
 };
 
@@ -247,6 +295,22 @@ const Host = struct {
     told: f64 = 0,
     /// Setting a field's text must not count as typing.
     setting_text: bool = false,
+    /// The entries the next frame changes.
+    moving: std.ArrayList(*Entry) = .empty,
+    /// Elements with an exit animation that may go in this render.
+    leaving: std.ArrayList(Ghost) = .empty,
+    ghosts: std.ArrayList(Ghost) = .empty,
+    /// Nothing moves over time: it is there at once.
+    still: bool = false,
+    /// Colours and opacity still change over time, but nothing moves or grows:
+    /// Reduce motion is on in System Settings.
+    calm: bool = false,
+    /// A test's clock, in milliseconds; null for the real one.
+    clock: ?f64 = null,
+    /// A CADisplayLink, which calls `nextFrame` as often as the screen shows
+    /// one, but not while the window is out of sight.
+    link: ?id = null,
+    frame_queued: bool = false,
 };
 
 var host: Host = undefined;
@@ -288,6 +352,7 @@ fn open(options: Options, shown: bool) !void {
         .history = .init(),
         .files = options.files,
         .font_family = options.font_family,
+        .still = !shown,
         .icon_arena = .init(std.heap.page_allocator),
         .scratch = .init(std.heap.page_allocator),
     };
@@ -342,6 +407,11 @@ pub fn stop() void {
     defer objc.poolPop(pool);
     services.stop();
     Native.host = null;
+    if (host.link) |link| {
+        send(void, link, "invalidate", .{});
+        objc.release(link);
+    }
+    for (host.ghosts.items) |ghost| ghost.drop();
     host.generation +%= 1;
     removeStale();
     send(void, send(id, objc.class("NSNotificationCenter"), "defaultCenter", .{}), "removeObserver:", .{host.delegate});
@@ -357,6 +427,9 @@ pub fn stop() void {
     host.reported.deinit(gpa);
     host.destroyed.deinit(gpa);
     host.under_pointer.deinit(gpa);
+    host.moving.deinit(gpa);
+    host.leaving.deinit(gpa);
+    host.ghosts.deinit(gpa);
     host.icon_arena.deinit();
     host.scratch.deinit();
     host.history.deinit();
@@ -389,7 +462,7 @@ fn render() !void {
     lib.browser_height = size.h;
     _ = try host.history.follow();
     try host.history.render();
-    // Exit animations are the JS runtime's; here a removed element just goes.
+    pictureLeaving() catch |err| log.err("could not play the exit animations: {t}", .{err});
     lib.Animation.removal_queue.clearRetainingCapacity();
     try show();
 
@@ -437,6 +510,8 @@ fn show() !void {
     _ = host.scratch.reset(.retain_capacity);
     const arena = host.scratch.allocator();
     host.generation +%= 1;
+    host.moving.clearRetainingCapacity();
+    if (host.clock == null) host.calm = wantsLessMotion();
 
     const size = contentSize();
     const viewport: style.Viewport = .{ .w = size.w, .h = size.h };
@@ -467,8 +542,10 @@ fn show() !void {
     const top = try arena.alloc(*Entry, overlays.items.len + 1);
     top[0] = page;
     @memcpy(top[1..], overlays.items);
-    setSubviews(host.content, top);
+    startLeaving();
+    setSubviews(host.content, top, host.ghosts.items);
     removeStale();
+    if (host.moving.items.len + host.ghosts.items.len > 0) queueFrame();
 }
 
 fn below(_: void, a: *Entry, b: *Entry) bool {
@@ -518,16 +595,22 @@ fn build(node: *UINode, parent: style.Parent, viewport: style.Viewport) !*Entry 
     // A probe without hover tells the kind; the entry knows if it is hovered.
     const kind = style.resolve(node, parent, viewport, false).kind;
     const entry = try entryFor(node, kind);
+    try prepareMotion(entry);
     entry.resolved = style.resolve(node, parent, viewport, entry.hovered);
     if (entry.forced) |*forced| forced.apply(&entry.resolved.layout, viewport);
     const opacity = entry.resolved.box.opacity;
     if (entry.live) |*live| {
         // A render that says something new wins, as in the browser.
-        if (opacity != entry.rendered_opacity) live.* = .{ .moved = live.moved };
+        if (opacity != entry.rendered_opacity) live.* = .{ .moved = live.moved, .transition = live.transition };
         live.apply(&entry.resolved);
     }
     entry.rendered_opacity = opacity;
     if (entry.resolved.text.family) |family| entry.resolved.text.family = try internFamily(family);
+    if (entry.motion) |moves| {
+        aimMotion(entry, moves);
+        if (stepMotion(entry, moves, &entry.resolved, now()).moving) try host.moving.append(gpa, entry);
+    }
+    entry.styled = true;
     entry.box = .{ .style = entry.resolved.layout };
     entry.destroy = node.on_callbacks[2];
 
@@ -553,6 +636,7 @@ fn build(node: *UINode, parent: style.Parent, viewport: style.Viewport) !*Entry 
             var children = node.children();
             while (children.next()) |child| {
                 const made = try build(child, inherited, viewport);
+                made.parent = entry;
                 entry.box.append(&made.box);
             }
         },
@@ -650,6 +734,10 @@ fn entryFor(node: *UINode, kind: style.Kind) !*Entry {
                 entry.seen = host.generation;
                 return entry;
             }
+            var others = host.entries.valueIterator();
+            while (others.next()) |other| {
+                if (other.*.parent == entry) other.*.parent = null;
+            }
             remove(entry);
             break;
         }
@@ -689,6 +777,13 @@ fn remove(entry: *Entry) void {
         if (entry.kind == .area) send(void, document, "setDelegate:", .{@as(?id, null)});
         objc.release(document);
     }
+    if (std.mem.indexOfScalar(*Entry, host.moving.items, entry)) |i| _ = host.moving.swapRemove(i);
+    // Another kind of element took its id, so it is not shown going.
+    var i: usize = 0;
+    while (i < host.leaving.items.len) {
+        if (host.leaving.items[i].entry == entry) host.leaving.swapRemove(i).drop() else i += 1;
+    }
+    if (entry.motion) |moves| gpa.destroy(moves);
     if (entry.undo) |undo| objc.release(undo);
     if (entry.attributed) |attributed| objc.release(attributed);
     if (entry.image) |image| objc.release(image);
@@ -757,17 +852,7 @@ fn lowestCover(entry: *const Entry, origin: layout.Rect, window: layout.Size) ?i
 /// elements with a z-index for the layer around `entry`, if it is not one.
 fn place(arena: std.mem.Allocator, entry: *Entry, overlays: *std.ArrayList(*Entry), around: ?*Layer, origin: layout.Rect) std.mem.Allocator.Error!void {
     const frame = entry.box.frame;
-    const transform = entry.resolved.transform;
-    if (transform.turns) reportOnce("rotate", "elements are not rotated yet, e.g. {s}", .{entry.node.uuid});
-    const shown = transform.apply(frame);
-    setFrame(entry.view, shown);
-    if (transform.scales() or entry.scaled) {
-        // What is inside keeps its own measures and is drawn at the scale.
-        entry.scaled = transform.scales();
-        send(void, entry.view, "setBoundsSize:", .{objc.Size{ .width = frame.w, .height = frame.h }});
-    }
-    placeShadow(entry, shown);
-    paint(entry);
+    const shown = showEntry(entry);
     if (entry.kind == .field) placeField(entry);
     if (entry.kind == .area) placeArea(entry);
     if (entry.kind != .box) return;
@@ -826,13 +911,31 @@ fn place(arena: std.mem.Allocator, entry: *Entry, overlays: *std.ArrayList(*Entr
     }
     try children.appendSlice(arena, own.raised.items);
     std.sort.insertion(*Entry, children.items, {}, below);
-    setSubviews(entry.container(), children.items);
+    setSubviews(entry.container(), children.items, &.{});
+}
+
+/// Shows the entry's own box where it is laid out, moved by its transform,
+/// which it returns.
+fn showEntry(entry: *Entry) layout.Rect {
+    const frame = entry.box.frame;
+    const transform = entry.resolved.transform;
+    if (transform.turns) reportOnce("rotate", "elements are not rotated yet, e.g. {s}", .{entry.key});
+    const shown = transform.apply(frame);
+    setFrame(entry.view, shown);
+    if (transform.scales() or entry.scaled) {
+        // What is inside keeps its own measures and is drawn at the scale.
+        entry.scaled = transform.scales();
+        send(void, entry.view, "setBoundsSize:", .{objc.Size{ .width = frame.w, .height = frame.h }});
+    }
+    placeShadow(entry, shown);
+    paint(entry);
+    return shown;
 }
 
 /// Makes `children`, each over its shadow, the subviews of `parent`, back to
 /// front, touching nothing when they already are: a field being typed in keeps
 /// its focus.
-fn setSubviews(parent: id, children: []const *Entry) void {
+fn setSubviews(parent: id, children: []const *Entry, ghosts: []const Ghost) void {
     const current = send(id, parent, "subviews", .{});
     const count = send(usize, current, "count", .{});
     const views = send(id, objc.class("NSMutableArray"), "arrayWithCapacity:", .{children.len});
@@ -840,6 +943,9 @@ fn setSubviews(parent: id, children: []const *Entry) void {
         if (child.shadow) |shadow| send(void, views, "addObject:", .{shadow});
         send(void, views, "addObject:", .{child.view});
     }
+    for (ghosts) |ghost| for (ghost.pictures) |maybe| {
+        if (maybe) |picture| send(void, views, "addObject:", .{picture.view});
+    };
     // The scroll view of a scrolling box is not one of its children, and that
     // box's children are in the document.
     const wanted = send(usize, views, "count", .{});
@@ -910,6 +1016,8 @@ fn setFrame(view: id, frame: layout.Rect) void {
     const current = send(objc.Rect, view, "frame", .{});
     if (std.meta.eql(wanted, current)) return;
     send(void, view, "setFrame:", .{wanted});
+    // Moved, it still looks the same.
+    if (std.meta.eql(wanted.size, current.size)) return;
     send(void, view, "setNeedsDisplay:", .{objc.yes});
 }
 
@@ -919,7 +1027,16 @@ fn paint(entry: *Entry) void {
         .box = entry.resolved.box,
         .text = if (entry.kind == .text) entry.resolved.text else null,
     };
-    if (entry.painted) |painted| if (std.meta.eql(painted, wanted)) return;
+    if (entry.painted) |painted| {
+        if (std.meta.eql(painted, wanted)) return;
+        var faded = painted;
+        faded.box.opacity = wanted.box.opacity;
+        if (std.meta.eql(faded, wanted)) {
+            // The view as it is, only lighter.
+            entry.painted = wanted;
+            return send(void, entry.view, "setAlphaValue:", .{@as(f64, wanted.box.opacity)});
+        }
+    }
     entry.painted = wanted;
     const layer = send(?id, entry.view, "layer", .{});
     if (layer) |l| {
@@ -999,6 +1116,282 @@ fn updateScrolling(entry: *Entry) void {
         .w = if (entry.resolved.scroll_x) @max(frame.w, entry.box.content.w) else frame.w,
         .h = if (entry.resolved.scroll_y) @max(frame.h, entry.box.content.h) else frame.h,
     });
+}
+
+// ── Motion ──────────────────────────────────────────────────────────────────
+
+fn now() f64 {
+    return host.clock orelse services.now();
+}
+
+/// Whether the user turned on Reduce motion in System Settings.
+fn wantsLessMotion() bool {
+    const workspace = send(id, objc.class("NSWorkspace"), "sharedWorkspace", .{});
+    return objc.isYes(send(objc.BOOL, workspace, "accessibilityDisplayShouldReduceMotion", .{}));
+}
+
+/// Makes the entry's motion if its style now has any, before the style of the
+/// last render goes.
+fn prepareMotion(entry: *Entry) !void {
+    entry.exit = no_name;
+    const animation = animationOf(entry);
+    if (entry.motion == null) {
+        if (animation == no_name and !hasTransition(entry)) return;
+        const moves = try gpa.create(Motion);
+        moves.* = .{ .transitions = undefined, .goal = undefined, .fresh = !entry.styled };
+        if (entry.styled) moves.transitions = .init(&entry.resolved);
+        entry.motion = moves;
+    }
+    const moves = entry.motion.?;
+    if (moves.animation == animation) return;
+    moves.animation = animation;
+    moves.began = now();
+}
+
+fn hasTransition(entry: *const Entry) bool {
+    if (entry.live) |live| if (live.transition != null) return true;
+    const groups = entry.node.packed_field_ptrs orelse return false;
+    const visual = groups.visual_ptr orelse return false;
+    return visual.has_transitions;
+}
+
+/// The name of the animation the element plays, and notes the one for when it
+/// goes.
+fn animationOf(entry: *Entry) u32 {
+    const groups = entry.node.packed_field_ptrs orelse return no_name;
+    if (groups.animations_ptr) |animations| {
+        if (animations.has_animation_exit) entry.exit = animations.animation_exit;
+        if (animations.has_animation_enter) return animations.animation_enter;
+    }
+    return if (groups.visual_ptr) |visual| visual.animation else no_name;
+}
+
+fn animationNamed(name: u32) ?*const lib.Animation {
+    if (name == no_name) return null;
+    const animations = if (lib.animations) |*all| all else return null;
+    return animations.getPtr(lib.string_table.get(name) orelse return null);
+}
+
+/// Starts the transitions to what the entry was just given.
+fn aimMotion(entry: *Entry, moves: *Motion) void {
+    moves.goal = entry.resolved;
+    const hidden = entry.resolved.layout.hidden;
+    if (moves.fresh or hidden or host.still) {
+        moves.transitions = .init(&entry.resolved);
+    } else {
+        var timings: motion.Timings = given: {
+            if (entry.live) |live| if (live.transition) |timings| break :given timings;
+            if (!hasTransition(entry)) break :given .{};
+            break :given .from(entry.node.packed_field_ptrs.?.visual_ptr.?.transitions);
+        };
+        if (host.calm) timings.keepOnly(motion.look);
+        moves.transitions.aim(&entry.resolved, &timings, now());
+    }
+    // Shown again, its animation starts over, as in CSS.
+    if (hidden) moves.began = now();
+    moves.fresh = hidden;
+}
+
+const Step = struct { moving: bool = false, changes: motion.Channels = .empty };
+
+/// Puts in `out`, which has the goal, what is seen at `time`.
+fn stepMotion(entry: *const Entry, moves: *Motion, out: *style.Resolved, time: f64) Step {
+    if (host.still or out.layout.hidden) return .{};
+    const running = moves.transitions.apply(out, time);
+    var made: Step = .{ .moving = running.count() > 0, .changes = running };
+    if (animationNamed(moves.animation)) |animation| {
+        const played = playNamed(animation, entry.key, time - moves.began, out);
+        made.moving = made.moving or played.moving;
+        made.changes.setUnion(played.changes);
+    }
+    return made;
+}
+
+fn playNamed(animation: *const lib.Animation, element: []const u8, elapsed: f64, out: *style.Resolved) motion.Played {
+    const own = out.*;
+    const size = contentSize();
+    var played = motion.play(animation, elapsed, .{ .w = size.w, .h = size.h }, out);
+    if (host.calm) motion.withoutMovement(&played, own, out);
+    if (played.unsupported) |property| reportOnce(@tagName(property), "animations do not change {t} yet, e.g. of {s}", .{ property, element });
+    return played;
+}
+
+/// Has `nextFrame` called when the screen shows the next one.
+fn queueFrame() void {
+    // A test moves its own clock.
+    if (host.still or host.clock != null) return;
+    if (host.link) |link| return send(void, link, "setPaused:", .{objc.no});
+    // New in macOS 14.
+    if (objc.isYes(send(objc.BOOL, host.content, "respondsToSelector:", .{objc.sel("displayLinkWithTarget:selector:")}))) {
+        const link = send(id, host.content, "displayLinkWithTarget:selector:", .{ host.delegate, objc.sel("nextFrame:") });
+        host.link = send(id, link, "retain", .{});
+        // Also while a scroller or a menu is held.
+        const loop = send(id, objc.class("NSRunLoop"), "mainRunLoop", .{});
+        return send(void, link, "addToRunLoop:forMode:", .{ loop, NSRunLoopCommonModes });
+    }
+    if (host.frame_queued) return;
+    host.frame_queued = true;
+    services.later(16, frameCame);
+}
+
+extern "c" const NSRunLoopCommonModes: id;
+
+fn linkFired(_: id, _: objc.Sel, link: id) callconv(.c) void {
+    if (Native.host == null) return;
+    nextFrame();
+    if (host.moving.items.len + host.ghosts.items.len == 0) send(void, link, "setPaused:", .{objc.yes});
+}
+
+fn frameCame(_: ?*anyopaque) callconv(.c) void {
+    if (Native.host == null or !host.frame_queued) return;
+    host.frame_queued = false;
+    nextFrame();
+    if (host.moving.items.len + host.ghosts.items.len > 0) queueFrame();
+}
+
+/// Moves everything on to where it is now.
+fn nextFrame() void {
+    const pool = objc.poolPush();
+    defer objc.poolPop(pool);
+    const time = now();
+    moveGhosts(time);
+    for (host.moving.items) |entry| {
+        if (moveAlone(entry, time)) continue;
+        // It moves others, or has come to its end.
+        show() catch |err| log.err("could not show the next frame: {t}", .{err});
+        return;
+    }
+}
+
+/// Shows the entry as it is at `time`, unless that changes more than its own
+/// view.
+fn moveAlone(entry: *Entry, time: f64) bool {
+    const moves = entry.motion orelse return false;
+    var seen = moves.goal;
+    const made = stepMotion(entry, moves, &seen, time);
+    if (!made.moving) return false;
+    var alone: motion.Channels = .initMany(&.{ .background_color, .border_color, .border_radius, .opacity, .box_shadow, .transform });
+    if (entry.kind == .text) alone.insert(.color);
+    if (!made.changes.subsetOf(alone)) return false;
+    // Its z-index, or those in it, would count for others.
+    if (seen.isolates() != entry.resolved.isolates()) return false;
+    entry.resolved.box = seen.box;
+    entry.resolved.transform = seen.transform;
+    if (made.changes.contains(.color)) {
+        entry.resolved.text.color = seen.text.color;
+        setText(entry, entry.text) catch return false;
+    }
+    _ = showEntry(entry);
+    return true;
+}
+
+/// Takes pictures of the elements of the last render that may be gone in this
+/// one, while they are still in the window.
+fn pictureLeaving() !void {
+    if (host.still) return;
+    for (lib.Animation.removal_queue.items.items) |item| {
+        const entry = host.entries.get(item.uuid) orelse continue;
+        if (animationNamed(entry.exit) == null or entry.resolved.layout.hidden) continue;
+        if (!objc.isYes(send(objc.BOOL, entry.view, "isDescendantOf:", .{host.content}))) continue;
+        var ghost: Ghost = .{
+            .entry = entry,
+            .animation = entry.exit,
+            .at = inWindow(entry.view, send(objc.Rect, entry.view, "bounds", .{})),
+            .was = entry.resolved,
+            .frame = entry.box.frame,
+        };
+        if (entry.shadow) |shadow| ghost.pictures[0] = pictureOf(shadow);
+        ghost.pictures[1] = pictureOf(entry.view);
+        try host.leaving.append(gpa, ghost);
+    }
+}
+
+fn inWindow(view: id, rect: objc.Rect) layout.Rect {
+    const to = send(objc.Rect, view, "convertRect:toView:", .{ rect, host.content });
+    return .{ .x = @floatCast(to.origin.x), .y = @floatCast(to.origin.y), .w = @floatCast(to.size.width), .h = @floatCast(to.size.height) };
+}
+
+/// A view with a picture of what is seen of `view`, if anything is.
+fn pictureOf(view: id) ?Ghost.Picture {
+    const rect = send(objc.Rect, view, "visibleRect", .{});
+    if (rect.size.width < 1 or rect.size.height < 1) return null;
+    const drawn = send(?id, view, "bitmapImageRepForCachingDisplayInRect:", .{rect}) orelse return null;
+    send(void, view, "cacheDisplayInRect:toBitmapImageRep:", .{ rect, drawn });
+    const image = send(id, send(id, objc.class("NSImage"), "alloc", .{}), "initWithSize:", .{rect.size});
+    defer objc.release(image);
+    send(void, image, "addRepresentation:", .{drawn});
+    const class = objc.subclass("VaporPictureView", "NSImageView", &.{
+        .{ .name = "hitTest:", .implementation = &hitNothing, .types = "@@:{CGPoint=dd}" },
+    });
+    const made = send(id, class, "new", .{});
+    const stretched: usize = 1;
+    send(void, made, "setImageScaling:", .{stretched});
+    send(void, made, "setImage:", .{image});
+    send(void, made, "setWantsLayer:", .{objc.yes});
+    send(void, made, "setAccessibilityElement:", .{objc.no});
+    return .{ .view = made, .at = inWindow(view, rect) };
+}
+
+/// Lets those go that are not in this render. One in an element that goes as
+/// well goes with it.
+fn startLeaving() void {
+    const time = now();
+    for (host.leaving.items) |*ghost| {
+        var above: ?*Entry = ghost.entry.parent;
+        const alone = while (above) |entry| : (above = entry.parent) {
+            if (entry.seen != host.generation) break false;
+        } else true;
+        ghost.began = time;
+        if (ghost.entry.seen == host.generation or !alone) {
+            ghost.drop();
+        } else host.ghosts.append(gpa, ghost.*) catch ghost.drop();
+    }
+    host.leaving.clearRetainingCapacity();
+    std.sort.insertion(Ghost, host.ghosts.items, {}, struct {
+        fn below_(_: void, a: Ghost, b: Ghost) bool {
+            return a.was.z_index < b.was.z_index;
+        }
+    }.below_);
+    moveGhosts(time);
+}
+
+fn moveGhosts(time: f64) void {
+    var i: usize = 0;
+    while (i < host.ghosts.items.len) {
+        if (moveGhost(&host.ghosts.items[i], time)) {
+            i += 1;
+        } else host.ghosts.orderedRemove(i).drop();
+    }
+}
+
+/// Whether it is still there.
+fn moveGhost(ghost: *const Ghost, time: f64) bool {
+    const animation = animationNamed(ghost.animation) orelse return false;
+    var seen = ghost.was;
+    if (!playNamed(animation, "an element that goes", time - ghost.began, &seen).moving) return false;
+    const from = ghost.was.transform.apply(ghost.frame);
+    var to = seen.transform.apply(ghost.frame);
+    const size = contentSize();
+    to.x += offsetBetween(ghost.was.layout.left, seen.layout.left, size.w) - offsetBetween(ghost.was.layout.right, seen.layout.right, size.w);
+    to.y += offsetBetween(ghost.was.layout.top, seen.layout.top, size.h) - offsetBetween(ghost.was.layout.bottom, seen.layout.bottom, size.h);
+    const scale_x = if (from.w > 0) to.w / from.w else 1;
+    const scale_y = if (from.h > 0) to.h / from.h else 1;
+    for (ghost.pictures) |maybe| if (maybe) |picture| {
+        send(void, picture.view, "setFrame:", .{rectOf(
+            ghost.at.x + to.x - from.x + (picture.at.x - ghost.at.x) * scale_x,
+            ghost.at.y + to.y - from.y + (picture.at.y - ghost.at.y) * scale_y,
+            picture.at.w * scale_x,
+            picture.at.h * scale_y,
+        )});
+        send(void, picture.view, "setAlphaValue:", .{@as(f64, seen.box.opacity)});
+    };
+    return true;
+}
+
+/// How far an element moves whose offset goes from `a` to `b`. `of` is what a
+/// share is of: the window, where elements with an offset mostly are.
+fn offsetBetween(a: layout.Length, b: layout.Length, of: f32) f32 {
+    return (b.resolve(of) orelse return 0) - (a.resolve(of) orelse 0);
 }
 
 // ── Text ────────────────────────────────────────────────────────────────────
@@ -2039,11 +2432,9 @@ fn setElementStyle(element: []const u8, name: []const u8, value: []const u8) voi
         live.opacity = std.math.clamp(opacity, 0, 1);
     } else if (std.mem.eql(u8, name, "visibility")) {
         live.hidden = !std.mem.eql(u8, value, "visible");
-    } else {
-        // Nothing here moves or fades over time.
-        if (!std.mem.eql(u8, name, "transition")) reportOnce("element style", "only opacity and visibility can be set on an Element natively, not e.g. {s}", .{name});
-        return;
-    }
+    } else if (std.mem.eql(u8, name, "transition")) {
+        live.transition = if (value.len > 0) .parse(value) else null;
+    } else return reportOnce("element style", "only opacity, visibility and transition can be set on an Element natively, not e.g. {s}", .{name});
     setLive(element, live);
 }
 
@@ -2435,6 +2826,7 @@ fn makeDelegateClass() objc.Class {
         .{ .name = "windowDidResize:", .implementation = &windowResized, .types = "v@:@" },
         .{ .name = "windowDidResignKey:", .implementation = &windowResigned, .types = "v@:@" },
         .{ .name = "viewScrolled:", .implementation = &viewScrolled, .types = "v@:@" },
+        .{ .name = "nextFrame:", .implementation = &linkFired, .types = "v@:@" },
         .{ .name = "textDidChange:", .implementation = &areaChanged, .types = "v@:@" },
         .{ .name = "undoManagerForTextView:", .implementation = &areaUndo, .types = "@@:@" },
         .{ .name = "controlTextDidChange:", .implementation = &textChanged, .types = "v@:@" },
@@ -2662,6 +3054,33 @@ pub const testing = struct {
             if (turns == 100) return error.NeverSettles;
             _ = CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.02, 1);
         }
+    }
+
+    /// Lets transitions and animations take their time from here on, by a clock
+    /// only `advance` moves. Until then they are at their end at once.
+    pub fn play() void {
+        host.still = false;
+        host.calm = false;
+        // Long after what was there began.
+        host.clock = services.now() + 1_000_000;
+    }
+
+    /// The same with Reduce motion on.
+    pub fn playCalmly() void {
+        play();
+        host.calm = true;
+    }
+
+    /// Moves the clock and shows the frame of that moment.
+    pub fn advance(ms: f64) !void {
+        host.clock.? += ms;
+        nextFrame();
+        try settle();
+    }
+
+    /// Whether anything still moves.
+    pub fn isMoving() bool {
+        return host.moving.items.len + host.ghosts.items.len > 0;
     }
 
     /// Lets the main run loop work, for timers and requests, until `done`.

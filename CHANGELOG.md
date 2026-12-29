@@ -6,6 +6,12 @@ version and are listed with a migration note.
 
 ## [Unreleased]
 
+### Added
+
+- Transitions and animations in a Mac window: `.transition`, `.duration`,
+  `.animation`, `.animationEnter` and `.animationExit`. With Reduce motion on in
+  System Settings, only colours and opacity change over time.
+
 ## [4.2.0] — 2026-12-29
 
 ### Added
