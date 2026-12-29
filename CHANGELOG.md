@@ -6,6 +6,8 @@ version and are listed with a migration note.
 
 ## [Unreleased]
 
+## [4.1.0] — 2026-12-29
+
 ### Added
 
 - `addMacApp` takes `bundle`, and a release build then also makes an app to open
