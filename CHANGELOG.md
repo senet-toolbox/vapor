@@ -6,6 +6,8 @@ version and are listed with a migration note.
 
 ## [Unreleased]
 
+## [4.3.1] — 2026-12-29
+
 ### Fixed
 
 - In a Mac window, the wheel over a scrolling box that had nothing to scroll, or
