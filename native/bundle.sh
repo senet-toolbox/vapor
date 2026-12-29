@@ -1,13 +1,29 @@
 #!/bin/sh
 # Puts a Mac program into an .app. Run by addMacApp in build.zig:
-#   bundle.sh <program> <Info.plist> <out, ending in .app> [<icon, .icns or .png>]
+#   bundle.sh <program> <Info.plist> <out, ending in .app> <icon, .icns or .png, or "">
+#             [<name of a helper> <its program>]...
 set -eu
-program=$1 plist=$2 app=$3 icon=${4:-}
+program=$1 plist=$2 app=$3 icon=$4
+shift 4
 
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$program" "$app/Contents/MacOS/"
 cp "$plist" "$app/Contents/Info.plist"
+
+# Signed for this Mac only ("ad hoc"): Apple's chips run nothing unsigned.
+sign() {
+    codesign --force --sign - "$1" 2>&1 | grep -v "replacing existing signature" >&2 || true
+    codesign --verify --strict "$1"
+}
+
+# What is inside has to be signed before the app is.
+while [ $# -gt 0 ]; do
+    mkdir -p "$app/Contents/Helpers"
+    cp "$2" "$app/Contents/Helpers/$1"
+    sign "$app/Contents/Helpers/$1"
+    shift 2
+done
 
 case $icon in
 "") ;;
@@ -34,6 +50,4 @@ case $icon in
     ;;
 esac
 
-# Signed for this Mac only ("ad hoc"): Apple's chips run nothing unsigned.
-codesign --force --sign - "$app" 2>&1 | grep -v "replacing existing signature" >&2 || true
-codesign --verify --strict "$app"
+sign "$app"

@@ -6,6 +6,16 @@ version and are listed with a migration note.
 
 ## [Unreleased]
 
+### Added
+
+- `addMacApp`'s `bundle` takes `helpers`: programs the app starts itself, which go
+  to its `Contents/Helpers`, signed.
+
+### Fixed
+
+- In a Mac window, `Vapor.redirect` to a path of the app did nothing. It now
+  starts the app over at that page, as a page load does in a browser.
+
 ## [4.1.0] — 2026-12-29
 
 ### Added

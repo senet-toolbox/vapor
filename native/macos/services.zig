@@ -142,6 +142,11 @@ pub fn save(key: []const u8, value: []const u8) void {
     send(void, defaults(), "setObject:forKey:", .{ objc.string(value), savedKey(key) orelse return });
 }
 
+/// Writes what was saved, which macOS otherwise does a little later.
+pub fn finishSaving() void {
+    _ = send(objc.BOOL, defaults(), "synchronize", .{});
+}
+
 pub fn load(key: []const u8) ?[]const u8 {
     const pool = objc.poolPush();
     defer objc.poolPop(pool);

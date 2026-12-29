@@ -47,7 +47,8 @@ pub fn pushPath(path: []const u8) void {
     if (isWasi) routePushWASM(path.ptr, path.len);
 }
 
-/// Leaves the app for `url`, with a full page load.
+/// Leaves the app for `url`, with a full page load. In a Mac window, a path
+/// starts the app over at that page, and another URL opens in the browser.
 pub fn redirect(url: []const u8) void {
     if (isWasi) {
         setWindowLocationWasm(url.ptr, url.len);

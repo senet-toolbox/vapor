@@ -595,6 +595,9 @@ A release build also makes an app to open from Finder and keep in the Dock,
         // Square, 1024 pixels or more, with the rounded shape and the margin that
         // Mac icons have.
         .icon = b.path("macos/icon.png"),
+        // Programs of its own that the app starts, such as a server. They go to
+        // Contents/Helpers.
+        .helpers = &.{.{ .name = "my-server", .program = server.getEmittedBin() }},
     },
 ```
 
@@ -603,6 +606,9 @@ is not signed by a developer, so another Mac warns before it opens it, and it
 runs on the kind of Mac it was built on, with the same macOS or a newer one. What
 the app stored under `metal vapor run --mac` is not in it: that is a program of
 its own to macOS.
+
+`Vapor.redirect` to a path, a page load in a browser, starts the app over at that
+page, with nothing left in memory but what `Vapor.store` kept.
 
 Covered: boxes, rows and stacks, text and headings, icons, buttons, links and
 routes, SVG (`Svg` and `Graphic`), text fields and `TextArea` with `.bind`,

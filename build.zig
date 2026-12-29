@@ -465,6 +465,15 @@ pub const MacBundle = struct {
     /// A square PNG of 1024 pixels or more, or an .icns file. Null is the plain
     /// icon macOS gives an app without one.
     icon: ?std.Build.LazyPath = null,
+    /// Programs the app starts itself, such as a server of its own. They are in
+    /// the app's Contents/Helpers.
+    helpers: []const MacHelper = &.{},
+};
+
+pub const MacHelper = struct {
+    /// Its file name in Contents/Helpers.
+    name: []const u8,
+    program: std.Build.LazyPath,
 };
 
 /// A module the app imports. A web build's modules are made for wasm, so the
@@ -666,7 +675,11 @@ fn addMacBundle(
     make.addFileArg(exe.getEmittedBin());
     make.addFileArg(plist);
     const made = make.addOutputDirectoryArg(folder);
-    if (bundle.icon) |icon| make.addFileArg(icon);
+    if (bundle.icon) |icon| make.addFileArg(icon) else make.addArg("");
+    for (bundle.helpers) |helper| {
+        make.addArg(helper.name);
+        make.addFileArg(helper.program);
+    }
     return &b.addInstallDirectory(.{
         .source_dir = made,
         .install_dir = .{ .custom = "macos" },

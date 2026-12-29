@@ -80,7 +80,13 @@ pub fn build(b: *std.Build) void {
         .theme = b.path("src/Theme.zig"),
         .optimize = optimize,
         .files = &.{"assets"},
-        .bundle = .{ .id = "test.vapor.browser", .icon = b.path("icon.png") },
+        .bundle = .{ .id = "test.vapor.browser", .icon = b.path("icon.png"), .helpers = &.{.{
+            .name = "helper",
+            .program = b.addExecutable(.{
+                .name = "helper",
+                .root_module = b.createModule(.{ .root_source_file = b.path("src/helper.zig"), .target = b.graph.host }),
+            }).getEmittedBin(),
+        }} },
         .imports = &.{.{ .name = "keystone", .from = .{ .package = "vapor" } }},
     });
 

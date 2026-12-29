@@ -71,7 +71,12 @@ pub const File = struct {
 /// The window opens where it was closed. With `VAPOR_BACKGROUND` set in the
 /// environment it opens without taking the keyboard: `metal vapor run --mac`
 /// restarts the app after each save, while you type in the editor.
-pub fn run(options: Options) !void {
+pub fn run(given: Options) !void {
+    var options = given;
+    if (std.c.getenv(restart_path)) |path| if (path[0] != 0) {
+        options.path = try gpa.dupe(u8, std.mem.span(path));
+        _ = setenv(restart_path, "", 1);
+    };
     try open(options, true);
     const app = send(id, objc.class("NSApplication"), "sharedApplication", .{});
     _ = send(objc.BOOL, host.window, "setFrameUsingName:", .{objc.string("main")});
@@ -2497,7 +2502,35 @@ fn submit(node: *UINode) void {
     }
 }
 
+/// Emptied once read, not removed: Zig holds on to the list of variables it
+/// started with, which must not get shorter.
+const restart_path = "VAPOR_RESTART_PATH";
+extern "c" fn setenv(name: [*:0]const u8, value: [*:0]const u8, overwrite: c_int) c_int;
+
+/// What loading a page is in a browser: the app starts over, at `path`, with
+/// nothing left in memory. The process stays the same one.
+fn restart(path: []const u8) void {
+    startOver(path) catch |err| log.err("could not start over at {s}: {t}", .{ path, err });
+}
+
+fn startOver(path: []const u8) !void {
+    var arena_state: std.heap.ArenaAllocator = .init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const arguments = send(id, send(id, objc.class("NSProcessInfo"), "processInfo", .{}), "arguments", .{});
+    const argv = try arena.allocSentinel(?[*:0]const u8, send(usize, arguments, "count", .{}), null);
+    for (argv, 0..) |*argument, i| argument.* = try arena.dupeSentinel(u8, objc.utf8Of(send(id, arguments, "objectAtIndex:", .{i})), 0);
+    const program = send(id, send(id, objc.class("NSBundle"), "mainBundle", .{}), "executablePath", .{});
+    if (setenv(restart_path, try arena.dupeSentinel(u8, path, 0), 1) != 0) return error.OutOfMemory;
+    services.finishSaving();
+    _ = std.c.execve(try arena.dupeSentinel(u8, objc.utf8Of(program), 0), argv, std.c.environ);
+    _ = setenv(restart_path, "", 1);
+    return error.CannotRestart;
+}
+
 fn openUrl(url: []const u8) void {
+    // A page of the app's own.
+    if (std.mem.startsWith(u8, url, "/") and !std.mem.startsWith(u8, url, "//")) return restart(url);
     const target = send(?id, objc.class("NSURL"), "URLWithString:", .{objc.string(url)}) orelse return;
     const workspace = send(id, objc.class("NSWorkspace"), "sharedWorkspace", .{});
     _ = send(objc.BOOL, workspace, "openURL:", .{target});

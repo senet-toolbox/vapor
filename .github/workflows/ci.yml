@@ -75,6 +75,8 @@ jobs:
           plutil -lint "zig-out/macos/Browser & Test.app/Contents/Info.plist"
           codesign --verify --strict "zig-out/macos/Browser & Test.app"
           test -s "zig-out/macos/Browser & Test.app/Contents/Resources/AppIcon.icns"
+          codesign --verify --strict "zig-out/macos/Browser & Test.app/Contents/Helpers/helper"
+          "zig-out/macos/Browser & Test.app/Contents/Helpers/helper" 2>&1 | grep helped
 
   # The DOM end to end: builds tests/browser/app against this checkout and
   # drives it in headless Chrome (preinstalled on ubuntu-latest).
