@@ -6,6 +6,8 @@ version and are listed with a migration note.
 
 ## [Unreleased]
 
+## [4.3.3] — 2026-12-30
+
 ### Fixed
 
 - `.onResize` was never called in a Mac window. It is now, as in a browser: when
