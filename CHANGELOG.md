@@ -6,6 +6,8 @@ version and are listed with a migration note.
 
 ## [Unreleased]
 
+## [4.3.2] — 2026-12-29
+
 ### Fixed
 
 - In a Mac window, texts in some fonts were larger than in a browser, which goes
@@ -17,7 +19,8 @@ version and are listed with a migration note.
 - In a Mac window, only texts, headings and text areas get the page's line height
   of 1.5. Icons, labels, code and fields take their font's, as on the web.
 - In a Mac window, a scrolling box counts what sticks out of its children, texts
-  too, so its end can be reached, and the lines of a wrapping box share the height it has left.
+  too, so its end can be reached, and the lines of a wrapping box share the height
+  it has left.
 - In a Mac window, the lines of a text that did not fit in its box were not drawn.
 - In a Mac window, icons are drawn as thin as on the web, placeholders in the same
   grey, and a field without a width is as wide as 20 letters of its font.
