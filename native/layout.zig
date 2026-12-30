@@ -51,7 +51,7 @@ pub const Edges = struct {
     bottom: f32 = 0,
     left: f32 = 0,
 
-    fn along(self: Edges, direction: Direction) f32 {
+    pub fn along(self: Edges, direction: Direction) f32 {
         return if (direction == .row) self.left + self.right else self.top + self.bottom;
     }
 
@@ -99,7 +99,7 @@ pub const Style = struct {
     /// has no `min-width`. Off, it can be squeezed to nothing.
     holds_width: bool = false,
 
-    fn inset(self: Style) Edges {
+    pub fn inset(self: Style) Edges {
         return .{
             .top = self.padding.top + self.border.top,
             .right = self.padding.right + self.border.right,
@@ -636,6 +636,15 @@ fn placeOutOfFlow(
         // A fixed box does not scroll with those around it.
         const child_scrolled: Point = if (style.position == .fixed) .{ .x = 0, .y = 0 } else inside;
         try placeOutOfFlow(arena, child, .{ .x = origin.x + child.frame.x, .y = origin.y + child.frame.y }, child_scrolled, own, viewport, anchored);
+        // An absolute box is scrolled to like any other by the boxes around
+        // what it is placed in.
+        if (style.position == .fixed or (style.position == .absolute and node.style.position == .static)) continue;
+        const beyond: Size = .{
+            .w = child.frame.x + @max(child.frame.w, if (style.clip_x) 0 else child.overflow.w),
+            .h = child.frame.y + @max(child.frame.h, if (style.clip_y) 0 else child.overflow.h),
+        };
+        node.content = .{ .w = @max(node.content.w, beyond.w), .h = @max(node.content.h, beyond.h) };
+        node.overflow = .{ .w = @max(node.overflow.w, beyond.w), .h = @max(node.overflow.h, beyond.h) };
     }
 }
 
@@ -1004,6 +1013,24 @@ test "a text higher than its box can be scrolled to its end" {
     try expectFrame(text, 0, 0, 80, 50);
     // Two words of 40 on each of five lines.
     try testing.expectApproxEqAbs(100, scroller.content.h, 0.01);
+}
+
+test "an absolute box can be scrolled to" {
+    var root: Node = .{};
+    var scroller: Node = .{ .style = .{ .position = .relative, .width = .{ .px = 100 }, .height = .{ .px = 50 }, .clip_x = true, .clip_y = true } };
+    var plain: Node = .{ .style = .{ .position = .relative, .width = .{ .percent = 100 } } };
+    var layer: Node = .{ .style = .{ .position = .absolute, .left = .{ .px = 10 }, .top = .{ .px = 5 }, .min_width = .{ .percent = 100 } } };
+    var line: Node = .{ .style = .{ .width = .{ .px = 300 }, .height = .{ .px = 80 } } };
+    var fixed: Node = .{ .style = .{ .position = .fixed, .left = .{ .px = 0 }, .top = .{ .px = 0 }, .width = .{ .px = 700 }, .height = .{ .px = 700 } } };
+    layer.append(&line);
+    plain.append(&layer);
+    plain.append(&fixed);
+    scroller.append(&plain);
+    try run(&root, &.{&scroller}, 200, 200);
+    try testing.expectApproxEqAbs(310, scroller.content.w, 0.01);
+    try testing.expectApproxEqAbs(85, scroller.content.h, 0.01);
+    // It ends at the scroller, which hides the rest.
+    try testing.expectApproxEqAbs(200, root.content.w, 0.01);
 }
 
 test "a floating box is as wide as what it holds, however narrow its parent" {

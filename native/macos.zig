@@ -154,6 +154,8 @@ const Entry = struct {
     /// The mount hook it ran, and the hook for when it goes. 0 is none.
     mounted: u32 = 0,
     destroy: u32 = 0,
+    /// The size its `.onResize` hook was last told, and which hook.
+    told: ?struct { callback: u32, w: f32, h: f32 } = null,
 
     const Painted = struct { box: style.Box, text: ?style.Text };
     const Shadowed = struct { shadows: [4]style.Shadow, radius: [4]f32, w: f32, h: f32 };
@@ -514,7 +516,34 @@ fn render() !void {
     for (mounts.items) |callback| lib.invokeHooksErasedCallback(callback);
     // Sizes those callbacks set are shown with this render, not after it.
     if (host.resized) try show();
+    try tellSizes();
     updateHover(null);
+}
+
+/// Calls the `.onResize` hooks of the elements that are new or whose content
+/// box has another size, as a ResizeObserver does.
+fn tellSizes() !void {
+    const Told = struct { callback: u32, entry: Vapor.Kit.ResizeEntry };
+    // Listed first: a hook may change the table.
+    var changed: std.ArrayList(Told) = .empty;
+    defer changed.deinit(gpa);
+    var entries = host.entries.valueIterator();
+    while (entries.next()) |item| {
+        const entry = item.*;
+        const callback = entry.node.on_callbacks[4];
+        if (callback == 0) {
+            entry.told = null;
+            continue;
+        }
+        const frame = entry.box.frame;
+        const inset = entry.box.style.inset();
+        const w = @max(0, frame.w - inset.along(.row));
+        const h = @max(0, frame.h - inset.along(.column));
+        if (entry.told) |told| if (told.callback == callback and told.w == w and told.h == h) continue;
+        entry.told = .{ .callback = callback, .w = w, .h = h };
+        try changed.append(gpa, .{ .callback = callback, .entry = .{ .width = frame.w, .height = frame.h, .content_width = w, .content_height = h, .index = 0 } });
+    }
+    for (changed.items) |item| Native.resized(item.callback, item.entry);
 }
 
 fn showResized(_: ?*anyopaque) callconv(.c) void {
@@ -522,6 +551,7 @@ fn showResized(_: ?*anyopaque) callconv(.c) void {
     const pool = objc.poolPush();
     defer objc.poolPop(pool);
     show() catch |err| log.err("could not show the new sizes: {t}", .{err});
+    tellSizes() catch |err| log.err("could not tell the new sizes: {t}", .{err});
 }
 
 /// Lays out the tree of the last render and updates the views.

@@ -6,6 +6,13 @@ version and are listed with a migration note.
 
 ## [Unreleased]
 
+### Fixed
+
+- `.onResize` was never called in a Mac window. It is now, as in a browser: when
+  the element is new on the page and when its size changes.
+- In a Mac window, a box could not be scrolled to what is in it with
+  `.pos(.absolute)`.
+
 ## [4.3.2] — 2026-12-29
 
 ### Fixed

@@ -1153,6 +1153,47 @@ test "a text longer than its box is scrolled to and drawn to its end" {
     try expect(color.r > 200 and color.g < 120 and color.a > 0.5);
 }
 
+const Sizes = struct {
+    var width: f32 = 100;
+    var calls: u32 = 0;
+    var last: Vapor.Kit.ResizeEntry = undefined;
+
+    fn page() void {
+        Vapor.Box().id("sized").width(.px(width)).height(.px(40)).padding(.all(5)).onResize(told, .{@as(u32, 1)}).end();
+        Vapor.Box().id("wide").width(.percent(100)).height(.px(10)).end();
+    }
+
+    fn told(by: u32, entry: Vapor.Kit.ResizeEntry) void {
+        calls += by;
+        last = entry;
+    }
+};
+
+test "onResize is told the first size and every other" {
+    Sizes.calls = 0;
+    Sizes.width = 100;
+    try macos.start(.{ .init = struct {
+        fn f() void {
+            Vapor.init(.{});
+            Vapor.Page(.{ .route = "/" }, Sizes.page, null);
+        }
+    }.f });
+    defer macos.stop();
+    try expectEqual(1, Sizes.calls);
+    try expectEqual(100, Sizes.last.width);
+    try expectEqual(90, Sizes.last.content_width);
+    try expectEqual(30, Sizes.last.content_height);
+    // A render that leaves its size says nothing.
+    Vapor.cycle();
+    try ui.settle();
+    try expectEqual(1, Sizes.calls);
+    Sizes.width = 160;
+    Vapor.cycle();
+    try ui.settle();
+    try expectEqual(2, Sizes.calls);
+    try expectEqual(160, Sizes.last.width);
+}
+
 fn ignore() void {}
 
 fn plainButtonsPage() void {

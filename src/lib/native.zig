@@ -75,6 +75,13 @@ pub fn elements() ?*const Elements {
     return if (host) |*running| &running.elements else null;
 }
 
+/// The element whose `.onResize` hook is `callback` has another size, or is new
+/// on the page. For the host to call after a render, never during one.
+pub fn resized(callback: u32, entry: Vapor.Kit.ResizeEntry) void {
+    const erased = Vapor.resize_callbacks.get(callback) orelse return;
+    erased.callFn(erased.ctx, entry);
+}
+
 /// The value given to `node` with `.attribute(name, value)`.
 pub fn attributeOf(node: *const UINode, name: []const u8) ?[]const u8 {
     const attributes = Accessibility.attribute_map.get(Vapor.hashKey(node.uuid)) orelse return null;

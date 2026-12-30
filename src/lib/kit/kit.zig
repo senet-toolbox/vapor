@@ -560,12 +560,13 @@ const ResizeOptionsExport = DynamicObject.exportStruct(ResizeOptions);
 
 pub const ResizeCallback = struct {
     ctx: *anyopaque,
-    callFn: *const fn (*anyopaque, *DynamicObject.DynamicObject) void,
+    callFn: *const fn (*anyopaque, ResizeEntry) void,
     dynamic_object: ?*DynamicObject = null,
 
-    /// Internal: runs the stored callback with a resize entry.
+    /// Internal: runs the stored callback with a resize entry the JS runtime
+    /// made.
     pub fn call(self: *const ResizeCallback, entry: *DynamicObject.DynamicObject) void {
-        self.callFn(self.ctx, entry);
+        self.callFn(self.ctx, DynamicObject.convertFromDynamicToType(ResizeEntry, entry));
     }
 
     /// Internal: wraps `cb` and `args` as a resize callback.
@@ -575,10 +576,9 @@ pub const ResizeCallback = struct {
         const Closure = struct {
             arguments: Args,
 
-            fn run(ptr: *anyopaque, dyn_obj: *DynamicObject.DynamicObject) void {
+            fn run(ptr: *anyopaque, entry: ResizeEntry) void {
                 const self: *@This() = @ptrCast(@alignCast(ptr));
                 // cb is comptime-captured, append entry to the args
-                const entry: ResizeEntry = DynamicObject.convertFromDynamicToType(ResizeEntry, dyn_obj);
                 @call(.auto, cb, self.arguments ++ .{entry});
             }
         };
