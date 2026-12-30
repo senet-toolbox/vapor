@@ -123,6 +123,9 @@ pub const Measure = struct {
     size: *const fn (context: *anyopaque, max_width: ?f32) Size,
     /// The narrowest it goes without breaking inside a word.
     minWidth: *const fn (context: *anyopaque) f32,
+    /// What does not fit in its box is shown anyway, as text is, and can be
+    /// scrolled to.
+    sticks_out: bool = false,
 };
 
 pub const Node = struct {
@@ -270,6 +273,7 @@ fn flex(arena: std.mem.Allocator, node: *Node, known: Known, available: ?f32, pl
     if (node.measure) |measure| {
         const size = measure.size(measure.context, room);
         node.content = .{ .w = size.w + inset_w, .h = size.h + inset_h };
+        node.overflow = if (measure.sticks_out) .{ .w = inset.before(.row) + size.w, .h = inset.before(.column) + size.h } else .{};
         return .{ .w = known.w orelse node.content.w, .h = known.h orelse node.content.h };
     }
 
@@ -987,6 +991,19 @@ test "what sticks out of a child can be scrolled to" {
     try run(&root, &.{&scroller}, 200, 300);
     try expectFrame(stretched, 0, 0, 0, 100);
     try testing.expectApproxEqAbs(160, scroller.content.h, 0.01);
+}
+
+test "a text higher than its box can be scrolled to its end" {
+    var count: f32 = 10;
+    var root: Node = .{};
+    var scroller: Node = .{ .style = .{ .direction = .row, .height = .{ .px = 50 }, .clip_y = true } };
+    var text: Node = .{ .style = .{ .width = .{ .percent = 100 }, .height = .{ .percent = 100 } }, .measure = words(&count) };
+    text.measure.?.sticks_out = true;
+    scroller.append(&text);
+    try run(&root, &.{&scroller}, 80, 300);
+    try expectFrame(text, 0, 0, 80, 50);
+    // Two words of 40 on each of five lines.
+    try testing.expectApproxEqAbs(100, scroller.content.h, 0.01);
 }
 
 test "a floating box is as wide as what it holds, however narrow its parent" {

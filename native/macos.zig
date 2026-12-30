@@ -102,6 +102,9 @@ const Entry = struct {
     view: id,
     /// Where it was last placed in the window, before any scrolling.
     origin: objc.Point = .{ .x = 0, .y = 0 },
+    /// The size of its box, when its text sticks out of it: the view is as
+    /// large as the text, or the rest would not be drawn.
+    boxed: ?objc.Size = null,
     /// A view behind it with the shadows around the box.
     shadow: ?id = null,
     shadowed: ?Shadowed = null,
@@ -648,7 +651,7 @@ fn build(node: *UINode, parent: style.Parent, viewport: style.Viewport) !*Entry 
     switch (kind) {
         .text => {
             try setText(entry, if (node.type == .Icon) iconLetter(entry) else try shownText(node.text orelse "", entry.resolved.text));
-            entry.box.measure = .{ .context = entry, .size = measureText, .minWidth = narrowestText };
+            entry.box.measure = .{ .context = entry, .size = measureText, .minWidth = narrowestText, .sticks_out = !entry.resolved.text.ellipsis };
         },
         .field => {
             try updateField(entry);
@@ -959,7 +962,9 @@ fn showEntry(entry: *Entry) layout.Rect {
     const turned = transform.degrees != 0;
     // The frame of a turned view is not where it was before.
     if (entry.turned) setTurn(entry, 0);
-    setFrame(entry.view, shown);
+    const all = if (plain and entry.kind == .text) withOverflow(shown, entry.box.overflow) else shown;
+    entry.boxed = if (std.meta.eql(all, shown)) null else .{ .width = shown.w, .height = shown.h };
+    setFrame(entry.view, all);
     if (transform.scales() or entry.scaled) {
         // What is inside keeps its own measures and is drawn at the scale.
         entry.scaled = transform.scales();
@@ -970,6 +975,20 @@ fn showEntry(entry: *Entry) layout.Rect {
     entry.turned = turned;
     paint(entry);
     return shown;
+}
+
+fn withOverflow(box: layout.Rect, overflow: layout.Size) layout.Rect {
+    var all = box;
+    // Less is only what the box lost on its way to whole pixels.
+    if (overflow.w > box.w + 1) all.w = @ceil(overflow.w);
+    if (overflow.h > box.h + 1) all.h = @ceil(overflow.h);
+    return all;
+}
+
+/// The box of the element `view` shows, in the view.
+fn boxIn(view: id) objc.Rect {
+    if (entryOf(view)) |entry| if (entry.boxed) |size| return .{ .size = size };
+    return send(objc.Rect, view, "bounds", .{});
 }
 
 /// Turns the entry's view around its middle, clockwise.
@@ -1420,7 +1439,7 @@ fn pictureLeaving() !void {
         var ghost: Ghost = .{
             .entry = entry,
             .animation = entry.exit,
-            .at = inWindow(entry.view, send(objc.Rect, entry.view, "bounds", .{})),
+            .at = inWindow(entry.view, boxIn(entry.view)),
             .was = entry.resolved,
             .frame = entry.box.frame,
         };
@@ -2524,7 +2543,7 @@ const Point = struct { x: f32, y: f32 };
 
 /// The view's box in the window, from the top left.
 fn boundsOf(view: id) layout.Rect {
-    const at = send(objc.Rect, host.content, "convertRect:fromView:", .{ send(objc.Rect, view, "bounds", .{}), view });
+    const at = send(objc.Rect, host.content, "convertRect:fromView:", .{ boxIn(view), view });
     return .{ .x = @floatCast(at.origin.x), .y = @floatCast(at.origin.y), .w = @floatCast(at.size.width), .h = @floatCast(at.size.height) };
 }
 
@@ -2559,7 +2578,7 @@ fn scrollIntoView(element: []const u8) void {
     const pool = objc.poolPush();
     defer objc.poolPop(pool);
     const entry = entryNamed(element) orelse return;
-    _ = send(objc.BOOL, entry.view, "scrollRectToVisible:", .{send(objc.Rect, entry.view, "bounds", .{})});
+    _ = send(objc.BOOL, entry.view, "scrollRectToVisible:", .{boxIn(entry.view)});
 }
 
 fn resizeElement(element: []const u8, changed: *const Forced.Values) void {
@@ -3122,8 +3141,7 @@ fn alwaysYesWith(_: id, _: objc.Sel, _: ?id) callconv(.c) objc.BOOL {
 fn drawRect(view: id, _: objc.Sel, _: objc.Rect) callconv(.c) void {
     const entry = entryOf(view) orelse return;
     const box = entry.resolved.box;
-    const bounds = send(objc.Rect, view, "bounds", .{});
-    const size = bounds.size;
+    const size = boxIn(view).size;
     painting.drawBox(view, &box, size.width, size.height);
     const border = box.border;
 
@@ -3148,14 +3166,15 @@ fn drawRect(view: id, _: objc.Sel, _: objc.Rect) callconv(.c) void {
     const height = frame.h - padding.top - padding.bottom - border.top - border.bottom;
     const share = alignmentOf(entry);
     const taken: layout.Size = if (share[0] + share[1] > 0) measureText(entry, width) else .{};
+    const shortens = entry.resolved.text.ellipsis or entry.resolved.text.max_lines > 0;
     const area = rectOf(
         padding.left + border.left + (width - taken.w) * share[0],
         padding.top + border.top + (height - taken.h) * share[1],
         // Not cut off when it may not wrap.
         if (entry.resolved.text.nowrap and !entry.resolved.text.ellipsis) 1e7 else if (entry.resolved.text.ellipsis) width + rounding else wrapWidth(entry, width),
-        withoutHiddenLines(entry, .{ .w = width, .h = height }).h,
+        // Lines that do not fit this are left out.
+        if (shortens) withoutHiddenLines(entry, .{ .w = width, .h = height }).h else 1e7,
     );
-    const shortens = entry.resolved.text.ellipsis or entry.resolved.text.max_lines > 0;
     const options = uses_line_fragment_origin | (if (shortens) truncates_last_line else 0);
     // Icons are drawn thin, as icon fonts ask browsers to with
     // `-webkit-font-smoothing: antialiased`.

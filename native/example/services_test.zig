@@ -1129,6 +1129,60 @@ test "shadows, patterns and dashes are painted as in CSS" {
     try expectRed(false, "dashed", 20, 20);
 }
 
+fn longTextPage() void {
+    Vapor.Box().id("scroller").width(.px(200)).height(.px(60)).scroll(.scrollY()).children({
+        Text("one\ntwo\nthree\nfour\n\u{2588}\u{2588}\u{2588}").id("long").whiteSpace(.pre).width(.percent(100)).height(.percent(100)).font(20, 400, red).end();
+    });
+}
+
+test "a text longer than its box is scrolled to and drawn to its end" {
+    try macos.start(.{ .init = struct {
+        fn f() void {
+            Vapor.init(.{});
+            Vapor.Page(.{ .route = "/" }, longTextPage, null);
+        }
+    }.f });
+    defer macos.stop();
+    // Its box is as high as the scroller, whatever is in it.
+    try expectEqual(60, (try ui.frame("long")).h);
+    try ui.scroll("long", 500, 0);
+    const scroller = try ui.frame("scroller");
+    // The last line is solid, and in the lowest 30.
+    const color = try ui.colorAt(scroller.x + 10, scroller.y + 45);
+    try expect(color.r > 200 and color.g < 120 and color.a > 0.5);
+}
+
+fn ignore() void {}
+
+fn plainButtonsPage() void {
+    Vapor.Stack().width(.px(300)).children({
+        Vapor.Button(ignore, .{}).id("plain").width(.px(300)).height(.px(60)).children({
+            Vapor.Row().id("filling").height(.px(20)).children({
+                Vapor.Box().id("first").size(.squarePx(20)).children({});
+            });
+        });
+        Vapor.Button(ignore, .{}).id("drawn").width(.px(300)).height(.px(60)).children({
+            Vapor.Svg(.{ .svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 1 1\"></svg>" }).id("drawing").size(.squarePx(20)).end();
+        });
+    });
+}
+
+test "a block in a plain button fills it, a drawing is in its middle" {
+    try macos.start(.{ .init = struct {
+        fn f() void {
+            Vapor.init(.{});
+            Vapor.Page(.{ .route = "/" }, plainButtonsPage, null);
+        }
+    }.f });
+    defer macos.stop();
+    const button = try ui.frame("plain");
+    const filling = try ui.frame("filling");
+    try expectEqual(300, filling.w);
+    try expectEqual(button.y + 20, filling.y);
+    try expectEqual(button.x, (try ui.frame("first")).x);
+    try expectEqual((try ui.frame("drawn")).x + 140, (try ui.frame("drawing")).x);
+}
+
 fn adjustedPage() void {
     Vapor.Stack().layout(.top_left).children({
         Text("xxxxxxxxxxxxxxxxxxxx").id("text").font(20, 400, null).end();

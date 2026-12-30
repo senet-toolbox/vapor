@@ -358,7 +358,8 @@ const Screens = struct {
 /// What a browser's own stylesheet does.
 fn elementDefaults(node: *const UINode, parent: Parent, out: *Resolved) void {
     if (isButton(node.type)) {
-        out.layout.align_items = .center;
+        // Blocks in it fill its width; `text-align` puts the rest in its middle.
+        out.layout.align_items = .stretch;
         out.layout.justify = .center;
         out.text.alignment = .center;
         out.box.pointer = false;
@@ -366,9 +367,15 @@ fn elementDefaults(node: *const UINode, parent: Parent, out: *Resolved) void {
     if (isLink(node.type)) out.box.pointer = true;
     // Inline elements are as wide as their content; a flex parent makes
     // blocks of them, and then aligns them like the rest.
-    if (!parent.is_flex and (isButton(node.type) or isLink(node.type) or node.type == .TextField or node.type == .TextArea)) {
-        out.layout.align_self = .start;
-    }
+    const is_inline = switch (node.type) {
+        .TextField, .TextArea, .Svg, .Image => true,
+        else => isButton(node.type) or isLink(node.type),
+    };
+    if (!parent.is_flex and is_inline) out.layout.align_self = switch (parent.text.alignment) {
+        .left => .start,
+        .center => .center,
+        .right => .end,
+    };
     // The page template gives `min-width: 0` to divs only.
     out.layout.holds_width = switch (node.type) {
         .FlexBox, .Block, .Box, .Rectangle, .Layout, .Page, ._If, .Hooks, .HooksCtx, .Bind, .Graphic => false,
