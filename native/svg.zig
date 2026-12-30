@@ -65,7 +65,7 @@ pub const Variables = struct {
 
 /// Null when there is no `<svg>` in `source`.
 pub fn prepare(arena: std.mem.Allocator, source: []const u8, look: Look, variables: Variables) !?Drawing {
-    const text = try fixAlphas(arena, try expandVariables(arena, source, variables));
+    const text = try fixTexts(arena, try fixAlphas(arena, try expandVariables(arena, source, variables)));
     const start = findRoot(text) orelse return null;
     var rest = text[start + "<svg".len ..];
 
@@ -206,6 +206,122 @@ fn fixAlphas(arena: std.mem.Allocator, source: []const u8) ![]const u8 {
     return out.items;
 }
 
+/// AppKit draws a text's `fill` but neither its `fill-opacity` nor its
+/// `dominant-baseline`: puts the first in the colour, when one style rule has
+/// both, and moves the text down for the second, as it ignores `dy` too.
+fn fixTexts(arena: std.mem.Allocator, source: []const u8) ![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    var rest = source;
+    while (std.mem.indexOfScalar(u8, rest, '{')) |open| {
+        const end = std.mem.indexOfScalarPos(u8, rest, open, '}') orelse break;
+        try out.appendSlice(arena, rest[0 .. open + 1]);
+        try appendRule(arena, &out, rest[open + 1 .. end]);
+        rest = rest[end..];
+    }
+    try out.appendSlice(arena, rest);
+
+    return placeBaselines(arena, out.items);
+}
+
+/// Moves each text with a `dominant-baseline` down by what that asks for.
+fn placeBaselines(arena: std.mem.Allocator, source: []const u8) ![]const u8 {
+    const tag = "<text";
+    var out: std.ArrayList(u8) = .empty;
+    var rest = source;
+    while (std.mem.indexOf(u8, rest, tag)) |at| {
+        try out.appendSlice(arena, rest[0 .. at + tag.len]);
+        rest = rest[at + tag.len ..];
+
+        var kept: std.ArrayList(u8) = .empty;
+        var transform: []const u8 = "";
+        var class: []const u8 = "";
+        var font_size: ?f32 = null;
+        var share: f32 = 0;
+        var after = rest;
+        while (nextAttribute(&after)) |attribute| {
+            if (is(attribute.name, "transform")) {
+                transform = attribute.value;
+                continue;
+            }
+            // By half the height of a small letter, or of a large one.
+            if (is(attribute.name, "dominant-baseline")) {
+                share = if (is(attribute.value, "middle")) 0.25 else if (is(attribute.value, "central")) 0.35 else if (is(attribute.value, "hanging")) 0.7 else 0;
+            }
+            if (is(attribute.name, "class")) class = attribute.value;
+            if (is(attribute.name, "font-size")) font_size = pixels(attribute.value);
+            try kept.append(arena, ' ');
+            try kept.appendSlice(arena, attribute.source);
+        }
+        if (share == 0) continue;
+        // A rule wins from an attribute.
+        const size = classSize(source, class) orelse font_size orelse 16;
+        try out.print(arena, "{s} transform=\"{s}{s}translate(0 {d:.2})\"", .{ kept.items, transform, if (transform.len > 0) " " else "", size * share });
+        rest = after;
+    }
+    try out.appendSlice(arena, rest);
+    return out.items;
+}
+
+/// The font size a style rule gives `class`.
+fn classSize(source: []const u8, class: []const u8) ?f32 {
+    if (class.len == 0) return null;
+    var found: ?f32 = null;
+    var at: usize = 0;
+    while (std.mem.indexOfPos(u8, source, at, class)) |start| {
+        at = start + class.len;
+        if (start == 0 or source[start - 1] != '.') continue;
+        const rest = std.mem.trimStart(u8, source[at..], &std.ascii.whitespace);
+        if (rest.len == 0 or rest[0] != '{') continue;
+        const rule = rest[1 .. std.mem.indexOfScalar(u8, rest, '}') orelse return found];
+        if (declaration(rule, "font-size")) |size| found = pixels(size.value) orelse found;
+    }
+    return found;
+}
+
+fn appendRule(arena: std.mem.Allocator, out: *std.ArrayList(u8), rule: []const u8) !void {
+    const opacity = declaration(rule, "fill-opacity") orelse return out.appendSlice(arena, rule);
+    const fill = declaration(rule, "fill") orelse return out.appendSlice(arena, rule);
+    const share = std.fmt.parseFloat(f32, opacity.value) catch return out.appendSlice(arena, rule);
+    const color = rgb(fill.value) orelse return out.appendSlice(arena, rule);
+    var parts = std.mem.splitScalar(u8, rule, ';');
+    while (parts.next()) |part| {
+        if (part.ptr == opacity.source.ptr) continue;
+        if (part.ptr == fill.source.ptr) {
+            try out.print(arena, " fill: rgba({d},{d},{d},{d:.3})", .{ color.r, color.g, color.b, std.math.clamp(color.a * share, 0, 1) });
+        } else try out.appendSlice(arena, part);
+        if (parts.peek() != null) try out.append(arena, ';');
+    }
+}
+
+const Declaration = struct { value: []const u8, source: []const u8 };
+
+fn declaration(rule: []const u8, name: []const u8) ?Declaration {
+    var parts = std.mem.splitScalar(u8, rule, ';');
+    while (parts.next()) |part| {
+        const colon = std.mem.indexOfScalar(u8, part, ':') orelse continue;
+        if (!std.mem.eql(u8, std.mem.trim(u8, part[0..colon], &std.ascii.whitespace), name)) continue;
+        return .{ .value = std.mem.trim(u8, part[colon + 1 ..], &std.ascii.whitespace), .source = part };
+    }
+    return null;
+}
+
+/// `rgb(1, 2, 3)`, `rgba(1, 2, 3, 0.4)`, also without commas, or `#rrggbb`.
+fn rgb(value: []const u8) ?Color {
+    if (value.len == 7 and value[0] == '#') {
+        const all = std.fmt.parseInt(u24, value[1..], 16) catch return null;
+        return .{ .r = @intCast(all >> 16), .g = @intCast(all >> 8 & 0xff), .b = @intCast(all & 0xff) };
+    }
+    if (!std.mem.startsWith(u8, value, "rgb") or !std.mem.endsWith(u8, value, ")")) return null;
+    const open = std.mem.indexOfScalar(u8, value, '(') orelse return null;
+    var parts = std.mem.tokenizeAny(u8, value[open + 1 .. value.len - 1], ", /");
+    var out: Color = .{};
+    inline for (.{ "r", "g", "b" }) |part| {
+        @field(out, part) = std.fmt.parseInt(u8, parts.next() orelse return null, 10) catch return null;
+    }
+    if (parts.next()) |alpha| out.a = std.fmt.parseFloat(f32, alpha) catch return null;
+    return out;
+}
+
 /// Where the bracket opened before `text` closes.
 fn closing(text: []const u8) ?usize {
     var depth: usize = 1;
@@ -278,6 +394,14 @@ test "css variables become the theme's values" {
     try expectPrepared(
         "<svg xmlns=\"x\" color=\"rgba(0,0,0,1.000)\"><a stroke=\"rgba(255,85,0)\" style=\"fill:rgb(255,85,0)\" b=\"rgba(255,85,0, 0.5)\" c=\"red\" d=\"rgb(255,85,0)\" e=\"\"/></svg>",
         "<svg xmlns=\"x\"><a stroke=\"rgba(var(--tint))\" style=\"fill:rgb(var(--tint))\" b=\"rgba(var( --tint ), 0.5)\" c=\"var(--none, red)\" d=\"var(--none, rgb(var(--tint)))\" e=\"var(--none)\"/></svg>",
+        .{},
+    );
+}
+
+test "a text's opacity goes in its colour, its baseline in its place" {
+    try expectPrepared(
+        "<svg xmlns=\"x\" color=\"rgba(0,0,0,1.000)\"><style>.a { fill: rgba(255,85,0,0.600); } .b { stroke: red; font-size: 10px; }</style><text class=\"a\" dominant-baseline=\"middle\" transform=\"translate(0 4.00)\">1</text><text class=\"b\" dominant-baseline=\"middle\" transform=\"rotate(90) translate(0 2.50)\">2</text><text x=\"1\">3</text></svg>",
+        "<svg xmlns=\"x\"><style>.a { fill: rgba(var(--tint), 1); fill-opacity: 0.6; } .b { stroke: red; font-size: 10px; }</style><text class=\"a\" dominant-baseline=\"middle\">1</text><text class=\"b\" transform=\"rotate(90)\" dominant-baseline=\"middle\">2</text><text x=\"1\">3</text></svg>",
         .{},
     );
 }

@@ -110,11 +110,13 @@ pub const Text = struct {
     narrower_than_words: bool = false,
     transform: Vapor.Types.TextTransform = .none,
     letter_spacing: f32 = 0,
-    /// In pixels; null is `default_line_height` of the font size.
+    /// In pixels; null is as `lineHeight` says.
     line_height: ?f32 = null,
-    /// Whether the size is that of its small letters, as the page template
-    /// sets it for texts: fonts that look larger are drawn smaller.
-    size_adjusted: bool = false,
+    /// A `p`, a heading or a `textarea`, which the page template gives a line
+    /// height and an adjusted size: that of its small letters, so fonts that
+    /// look larger are drawn smaller. Labels, code, icons and fields have
+    /// neither.
+    is_paragraph: bool = false,
     /// Ends in "…" when it does not fit.
     ellipsis: bool = false,
     /// Ends in "…" on this line when there are more; 0 is no limit.
@@ -131,8 +133,9 @@ pub const Text = struct {
     /// How high small letters are, of the font size, when it is adjusted.
     pub const adjusted_height = 0.5;
 
-    pub fn lineHeight(self: Text) f32 {
-        return self.line_height orelse self.size * default_line_height;
+    /// Null is the font's own.
+    pub fn lineHeight(self: Text) ?f32 {
+        return self.line_height orelse if (self.is_paragraph) self.size * default_line_height else null;
     }
 };
 
@@ -376,13 +379,13 @@ fn elementDefaults(node: *const UINode, parent: Parent, out: *Resolved) void {
             const scales = [_]f32{ 2, 1.5, 1.17, 1, 0.83, 0.67 };
             const level = std.math.clamp(node.level orelse 1, 1, scales.len);
             out.text.size = parent.text.size * scales[level - 1];
-            out.text.size_adjusted = true;
+            out.text.is_paragraph = true;
             out.text.weight = 700;
         },
         .Code => out.text.family = "monospace",
-        .Text, .TextFmt, .TextField => out.text.size_adjusted = true,
+        .Text, .TextFmt => out.text.is_paragraph = true,
         .TextArea => {
-            out.text.size_adjusted = true;
+            out.text.is_paragraph = true;
             // Its text is as typed, whatever the text around it.
             out.text.spaces = .keep;
             out.text.nowrap = false;

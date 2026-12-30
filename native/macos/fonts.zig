@@ -11,6 +11,7 @@ const id = objc.id;
 const send = objc.send;
 
 extern "c" fn CTFontCopyTable(font: id, tag: u32, options: u32) ?id;
+extern "c" fn CTFontGetUnitsPerEm(font: id) u32;
 extern "c" fn CTFontCopyVariationAxes(font: id) ?id;
 extern "c" fn CTFontDescriptorCreateCopyWithVariation(descriptor: id, axis: id, value: f64) ?id;
 extern "c" const kCTFontVariationAxisIdentifierKey: id;
@@ -165,12 +166,25 @@ const wght: i64 = 0x77676874;
 
 /// The font's weight as its file has it, in the table "OS/2".
 fn cssWeight(font: id) ?f64 {
+    const weight = metric(font, 4) orelse return null;
+    return if (weight >= 1 and weight <= 1000) @floatFromInt(weight) else null;
+}
+
+/// How wide the font's letters are on average, as its file has it.
+pub fn averageWidth(font: id) ?f64 {
+    const width = metric(font, 2) orelse return null;
+    const units = CTFontGetUnitsPerEm(font);
+    if (width == 0 or width > std.math.maxInt(i16) or units == 0) return null;
+    return @as(f64, @floatFromInt(width)) / @as(f64, @floatFromInt(units)) * send(f64, font, "pointSize", .{});
+}
+
+/// The number at `offset` in the font's table "OS/2".
+fn metric(font: id, comptime offset: usize) ?u16 {
     const table = CTFontCopyTable(font, 0x4F532F32, 0) orelse return null;
     defer objc.release(table);
-    if (send(usize, table, "length", .{}) < 6) return null;
+    if (send(usize, table, "length", .{}) < offset + 2) return null;
     const bytes = send(?[*]const u8, table, "bytes", .{}) orelse return null;
-    const weight = std.mem.readInt(u16, bytes[4..6], .big);
-    return if (weight >= 1 and weight <= 1000) @floatFromInt(weight) else null;
+    return std.mem.readInt(u16, bytes[offset..][0..2], .big);
 }
 
 fn named(name: id, size: f64) ?id {

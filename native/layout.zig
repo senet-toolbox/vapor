@@ -141,6 +141,9 @@ pub const Node = struct {
     /// Result: how far the content reaches from the border box's corner,
     /// which is what a scrolling box scrolls over.
     content: Size = .{},
+    /// Result: the same without its own padding, which does not count for what
+    /// sticks out of it.
+    overflow: Size = .{},
 
     /// Where it is seen in the root, with all scrolling.
     seen_at: Point = .{ .x = 0, .y = 0 },
@@ -324,6 +327,11 @@ fn flex(arena: std.mem.Allocator, node: *Node, known: Known, available: ?f32, pl
     if (lines.items.len == 1) if (inner_cross) |size| {
         line_cross[0] = size;
     };
+    // Several share what they leave of it (CSS `align-content: stretch`).
+    if (lines.items.len > 1) if (inner_cross) |size| {
+        const extra = @max(0, size - content_cross) / @as(f32, @floatFromInt(lines.items.len));
+        for (line_cross) |*cross_size| cross_size.* += extra;
+    };
 
     const box_main = inner_main orelse content_main;
     const box_cross = inner_cross orelse content_cross;
@@ -334,6 +342,7 @@ fn flex(arena: std.mem.Allocator, node: *Node, known: Known, available: ?f32, pl
     if (!place) return size;
 
     var reach: Size = .{};
+    var beyond: Size = .{};
     var line_start: f32 = inset.before(cross);
     for (lines.items, line_cross) |line, cross_size| {
         var used = style.gap * @as(f32, @floatFromInt(line.len - 1));
@@ -380,15 +389,19 @@ fn flex(arena: std.mem.Allocator, node: *Node, known: Known, available: ?f32, pl
             _ = try flex(arena, child, .{ .w = child.frame.w, .h = child.frame.h }, child.frame.w, true);
             reach.w = @max(reach.w, child.frame.x + child.frame.w + margin.right);
             reach.h = @max(reach.h, child.frame.y + child.frame.h + margin.bottom);
+            // What is larger than the child sticks out of it.
+            if (!child.style.clip_x) beyond.w = @max(beyond.w, child.frame.x + child.overflow.w);
+            if (!child.style.clip_y) beyond.h = @max(beyond.h, child.frame.y + child.overflow.h);
             if (child.style.position == .relative) shift(child, inner);
             at += item.main + margin.along(main) + between;
         }
         line_start += cross_size + style.gap;
     }
     node.content = .{
-        .w = @max(size.w, reach.w + inset.right),
-        .h = @max(size.h, reach.h + inset.bottom),
+        .w = @max(size.w, reach.w + inset.right, beyond.w),
+        .h = @max(size.h, reach.h + inset.bottom, beyond.h),
     };
+    node.overflow = .{ .w = @max(reach.w, beyond.w), .h = @max(reach.h, beyond.h) };
     return size;
 }
 
@@ -772,7 +785,8 @@ test "growing from a size: shares, wrapping, shrinking and a maximum" {
         try run(&root, &.{ &boxes[0], &boxes[1], &boxes[2] }, 600, 100);
         try testing.expectEqual(290, boxes[0].frame.w);
         try testing.expectEqual(310, boxes[1].frame.x);
-        try expectFrame(boxes[2], 0, 30, 600, 10);
+        // The lines share the 60 that are left.
+        try expectFrame(boxes[2], 0, 60, 600, 10);
     }
     {
         // Too wide even alone, it shrinks to the line.
@@ -929,7 +943,8 @@ test "wrap starts a new line" {
     var boxes: [3]Node = @splat(.{ .style = .{ .width = .{ .px = 60 }, .height = .{ .px = 20 }, .shrink = 0 } });
     try run(&root, &.{ &boxes[0], &boxes[1], &boxes[2] }, 140, 200);
     try expectFrame(boxes[1], 70, 0, 60, 20);
-    try expectFrame(boxes[2], 0, 30, 60, 20);
+    // The lines share the 150 that are left, as in Chrome.
+    try expectFrame(boxes[2], 0, 105, 60, 20);
 }
 
 test "absolute boxes are placed in the nearest positioned ancestor" {
@@ -946,6 +961,32 @@ test "absolute boxes are placed in the nearest positioned ancestor" {
     // Relative to `middle`, which is 30 below the card's top.
     try expectFrame(badge, 184, -26, 10, 10);
     try expectFrame(overlay, -20, -50, 220, 300);
+}
+
+test "the lines of a wrapping row share the height it has left" {
+    var root: Node = .{};
+    var row: Node = .{ .style = .{ .direction = .row, .wrap = true, .gap = 10, .height = .{ .px = 90 } } };
+    var a: Node = .{ .style = .{ .width = .{ .percent = 100 } } };
+    var inside: Node = .{ .style = .{ .height = .{ .px = 40 } } };
+    var b: Node = .{ .style = .{ .width = .{ .px = 50 }, .height = .{ .px = 20 } } };
+    a.append(&inside);
+    row.append(&a);
+    row.append(&b);
+    try run(&root, &.{&row}, 200, 300);
+    try expectFrame(a, 0, 0, 200, 50);
+    try expectFrame(b, 0, 60, 50, 20);
+}
+
+test "what sticks out of a child can be scrolled to" {
+    var root: Node = .{};
+    var scroller: Node = .{ .style = .{ .direction = .row, .height = .{ .px = 100 }, .clip_y = true } };
+    var stretched: Node = .{ .style = .{ .padding = .{ .top = 10, .bottom = 10 } } };
+    var tall: Node = .{ .style = .{ .height = .{ .px = 150 }, .shrink = 0 } };
+    scroller.append(&stretched);
+    stretched.append(&tall);
+    try run(&root, &.{&scroller}, 200, 300);
+    try expectFrame(stretched, 0, 0, 0, 100);
+    try testing.expectApproxEqAbs(160, scroller.content.h, 0.01);
 }
 
 test "a floating box is as wide as what it holds, however narrow its parent" {

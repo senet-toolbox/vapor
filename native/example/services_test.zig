@@ -463,7 +463,7 @@ test "fonts by the weights of CSS" {
     // It has no 600, and not the condensed one.
     try expectEqualStrings("HelveticaNeue-Bold", try ui.fontName("static-600"));
     try expectEqualStrings("HelveticaNeue-LightItalic", try ui.fontName("slanted"));
-    try expect(std.mem.indexOf(u8, try ui.fontName("mono"), "Mono") != null);
+    try expect(std.mem.indexOf(u8, try ui.fontName("mono"), "Menlo") != null);
 
     // One file with the weights 400 to 700.
     if (!std.mem.startsWith(u8, try ui.fontName("variable-400"), "STIX")) return error.SkipZigTest;
@@ -1169,7 +1169,9 @@ test "texts are sized by their small letters, and an icon is in the middle of it
     const text = try ui.frame("text");
     const span = try ui.frame("span");
     try expect(text.w < span.w * 0.98 and text.w > span.w * 0.85);
-    try expectEqual(span.h, text.h);
+    // The page template gives texts a line height; others have their font's.
+    try expectEqual(30, text.h);
+    try expect(span.h > 20 and span.h < 28);
 
     for ([_]bool{ true, false }) |down| {
         const part = try redPart("middle", down);

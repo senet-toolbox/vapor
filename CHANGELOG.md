@@ -6,6 +6,23 @@ version and are listed with a migration note.
 
 ## [Unreleased]
 
+### Fixed
+
+- In a Mac window, texts in some fonts were larger than in a browser, which goes
+  by how high their small letters are drawn, not by what the font says; and
+  `monospace` is now Menlo there too.
+- In a Mac window, sizes are as exact as a browser's: texts are no longer rounded
+  up to whole points, which moved what follows them by a point or two a line, and
+  boxes are placed on the screen's pixels, so their edges stay sharp.
+- In a Mac window, only texts, headings and text areas get the page's line height
+  of 1.5. Icons, labels, code and fields take their font's, as on the web.
+- In a Mac window, a scrolling box counts what sticks out of its children, so its
+  end can be reached, and the lines of a wrapping box share the height it has left.
+- In a Mac window, icons are drawn as thin as on the web, placeholders in the same
+  grey, and a field without a width is as wide as 20 letters of its font.
+- In a Mac window, the texts of an SVG follow `fill-opacity` in a style rule and
+  `dominant-baseline`, so a chart's labels are beside their lines.
+
 ## [4.3.1] — 2026-12-29
 
 ### Fixed

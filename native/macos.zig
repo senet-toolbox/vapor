@@ -100,6 +100,8 @@ const Entry = struct {
     /// The VaporView painting its box. Its children go in `inner`'s document
     /// when it scrolls.
     view: id,
+    /// Where it was last placed in the window, before any scrolling.
+    origin: objc.Point = .{ .x = 0, .y = 0 },
     /// A view behind it with the shadows around the box.
     shadow: ?id = null,
     shadowed: ?Shadowed = null,
@@ -728,6 +730,8 @@ fn collapse(arena: std.mem.Allocator, text: []const u8, keep_lines: bool) ![]con
 fn iconLetter(entry: *Entry) []const u8 {
     const classes = entry.node.href orelse "";
     const text = &entry.resolved.text;
+    // Its line is one of the text around it.
+    text.line_height = lineHeightOf(text.*);
     text.family = host.icons.family;
     text.weight = 400;
     text.italic = false;
@@ -881,6 +885,7 @@ fn lowestCover(entry: *const Entry, origin: layout.Rect, window: layout.Size) ?i
 /// elements with a z-index for the layer around `entry`, if it is not one.
 fn place(arena: std.mem.Allocator, entry: *Entry, overlays: *std.ArrayList(*Entry), around: ?*Layer, origin: layout.Rect) std.mem.Allocator.Error!void {
     const frame = entry.box.frame;
+    entry.origin = .{ .x = origin.x, .y = origin.y };
     const shown = showEntry(entry);
     if (entry.kind == .field) placeField(entry);
     if (entry.kind == .area) placeArea(entry);
@@ -949,7 +954,8 @@ fn showEntry(entry: *Entry) layout.Rect {
     const frame = entry.box.frame;
     const transform = entry.resolved.transform;
     if (transform.leans) reportOnce("rotate", "elements are only rotated in the plane of the screen, not e.g. {s}", .{entry.key});
-    const shown = transform.apply(frame);
+    const plain = std.meta.eql(transform.apply(frame), frame) and transform.degrees == 0;
+    const shown = if (plain) onPixels(frame, entry.origin) else transform.apply(frame);
     const turned = transform.degrees != 0;
     // The frame of a turned view is not where it was before.
     if (entry.turned) setTurn(entry, 0);
@@ -1020,12 +1026,16 @@ fn placeShadow(entry: *Entry, at: layout.Rect) void {
         break :made view;
     };
     const frame = entry.box.frame;
-    const x = reach * entry.resolved.transform.scale_x;
-    const y = reach * entry.resolved.transform.scale_y;
+    const scale_x = entry.resolved.transform.scale_x;
+    const scale_y = entry.resolved.transform.scale_y;
+    const x = reach * scale_x;
+    const y = reach * scale_y;
+    const w = if (scale_x == 0) frame.w else at.w / scale_x;
+    const h = if (scale_y == 0) frame.h else at.h / scale_y;
     setFrame(view, .{ .x = at.x - x, .y = at.y - y, .w = at.w + 2 * x, .h = at.h + 2 * y });
-    send(void, view, "setBoundsSize:", .{objc.Size{ .width = frame.w + 2 * reach, .height = frame.h + 2 * reach }});
+    send(void, view, "setBoundsSize:", .{objc.Size{ .width = w + 2 * reach, .height = h + 2 * reach }});
     send(void, view, "setAlphaValue:", .{@as(f64, box.opacity)});
-    const wanted: Entry.Shadowed = .{ .shadows = box.shadows, .radius = box.radius, .w = frame.w, .h = frame.h };
+    const wanted: Entry.Shadowed = .{ .shadows = box.shadows, .radius = box.radius, .w = w, .h = h };
     if (entry.shadowed) |shadowed| if (std.meta.eql(shadowed, wanted)) return;
     entry.shadowed = wanted;
     send(void, view, "setNeedsDisplay:", .{objc.yes});
@@ -1047,8 +1057,24 @@ fn hitNothing(_: id, _: objc.Sel, _: objc.Point) callconv(.c) ?id {
 fn drawShadowView(view: id, _: objc.Sel, _: objc.Rect) callconv(.c) void {
     const entry = entryOf(view) orelse return;
     const reach = painting.shadowReach(&entry.resolved.box) orelse return;
-    const frame = entry.box.frame;
-    painting.drawShadows(view, &entry.resolved.box, reach, frame.w, frame.h);
+    const of = entry.shadowed orelse return;
+    painting.drawShadows(view, &entry.resolved.box, reach, of.w, of.h);
+}
+
+/// `frame`, which is at `origin` in the window, with its edges on the screen's
+/// pixels, or they are blurred. What it is in is on them already.
+fn onPixels(frame: layout.Rect, origin: objc.Point) layout.Rect {
+    const scale = send(f64, host.window, "backingScaleFactor", .{});
+    const across = snapped(origin.x, frame.x, frame.w, scale);
+    const down = snapped(origin.y, frame.y, frame.h, scale);
+    return .{ .x = across[0], .y = down[0], .w = across[1], .h = down[1] };
+}
+
+fn snapped(origin: f64, offset: f64, size: f64, scale: f64) [2]f32 {
+    const parent = @round((origin - offset) * scale);
+    const from = @round(origin * scale);
+    const to = @round((origin + size) * scale);
+    return .{ @floatCast((from - parent) / scale), @floatCast((to - from) / scale) };
 }
 
 fn setFrame(view: id, frame: layout.Rect) void {
@@ -1154,10 +1180,15 @@ fn updateScrolling(entry: *Entry) void {
     const frame = entry.box.frame;
     send(void, scroll, "setHasVerticalScroller:", .{objc.boolean(entry.resolved.scroll_y)});
     send(void, scroll, "setHasHorizontalScroller:", .{objc.boolean(entry.resolved.scroll_x)});
-    setFrame(scroll, .{ .w = frame.w, .h = frame.h });
+    // The box as shown, on whole pixels.
+    const shown = send(objc.Rect, entry.view, "bounds", .{}).size;
+    const w: f32 = @floatCast(shown.width);
+    const h: f32 = @floatCast(shown.height);
+    const content = entry.box.content;
+    setFrame(scroll, .{ .w = w, .h = h });
     setFrame(entry.document.?, .{
-        .w = if (entry.resolved.scroll_x) @max(frame.w, entry.box.content.w) else frame.w,
-        .h = if (entry.resolved.scroll_y) @max(frame.h, entry.box.content.h) else frame.h,
+        .w = if (entry.resolved.scroll_x and content.w > frame.w + rounding) content.w else w,
+        .h = if (entry.resolved.scroll_y and content.h > frame.h + rounding) content.h else h,
     });
 }
 
@@ -1496,6 +1527,7 @@ extern "c" const NSUnderlineStyleAttributeName: id;
 extern "c" const NSKernAttributeName: id;
 extern "c" const NSStrikethroughStyleAttributeName: id;
 extern "c" const NSBaselineOffsetAttributeName: id;
+extern "c" fn CGContextSetShouldSmoothFonts(context: *anyopaque, smooth: bool) void;
 
 fn setText(entry: *Entry, text: []const u8) !void {
     const wanted = entry.resolved.text;
@@ -1519,7 +1551,10 @@ fn setText(entry: *Entry, text: []const u8) !void {
 
 /// How high its lines are drawn.
 fn lineHeightOf(text: style.Text) f32 {
-    return text.line_height orelse @ceil(text.lineHeight());
+    if (text.lineHeight()) |height| return height;
+    // As browsers do, in whole pixels.
+    const font = fontOf(text);
+    return @floatCast(@round(send(f64, font, "ascender", .{})) + @round(-send(f64, font, "descender", .{})) + @round(send(f64, font, "leading", .{})));
 }
 
 fn attributesOf(text: style.Text) id {
@@ -1561,11 +1596,27 @@ fn number(value: f64) id {
 /// The text's font, in the size it is drawn at.
 fn fontOf(text: style.Text) id {
     const font = familyFont(text);
-    if (!text.size_adjusted) return font;
-    const height = send(f64, font, "xHeight", .{}) / @max(1, text.size);
+    if (!text.is_paragraph) return font;
+    const height = smallLetterHeight(font) / @max(1, text.size);
     if (height <= 0) return font;
     return send(id, font, "fontWithSize:", .{text.size * style.Text.adjusted_height / height});
 }
+
+/// How high an "x" is drawn, which is what browsers go by. What the font says
+/// of itself, NSFont's `xHeight`, is wrong in some.
+fn smallLetterHeight(font: id) f64 {
+    const letter = [_]u16{'x'};
+    var glyph = [_]u16{0};
+    if (CTFontGetGlyphsForCharacters(font, &letter, &glyph, 1)) {
+        const default_orientation: u32 = 0;
+        const box = CTFontGetBoundingRectsForGlyphs(font, default_orientation, &glyph, null, 1);
+        if (box.size.height > 0) return box.origin.y + box.size.height;
+    }
+    return send(f64, font, "xHeight", .{});
+}
+
+extern "c" fn CTFontGetGlyphsForCharacters(font: id, characters: [*]const u16, glyphs: [*]u16, count: isize) bool;
+extern "c" fn CTFontGetBoundingRectsForGlyphs(font: id, orientation: u32, glyphs: [*]const u16, boxes: ?[*]objc.Rect, count: isize) objc.Rect;
 
 /// The first installed font of the CSS family list, else the system's.
 fn familyFont(text: style.Text) id {
@@ -1577,6 +1628,8 @@ fn familyFont(text: style.Text) id {
         var names = std.mem.tokenizeScalar(u8, list, ',');
         while (names.next()) |raw| {
             const name = std.mem.trim(u8, raw, " \"'");
+            // What browsers on a Mac show for it.
+            if (std.ascii.eqlIgnoreCase(name, "monospace")) if (fonts.find(gpa, "Menlo", text.weight, text.italic, size)) |menlo| return menlo;
             if (std.ascii.eqlIgnoreCase(name, "monospace") or std.ascii.eqlIgnoreCase(name, "ui-monospace")) {
                 font = send(id, NSFont, "monospacedSystemFontOfSize:weight:", .{ size, weight });
                 break;
@@ -1613,12 +1666,21 @@ fn internFamily(name: []const u8) ![]const u8 {
 const uses_line_fragment_origin: usize = 1 << 0;
 const truncates_last_line: usize = 1 << 5;
 
+/// What adding up widths may lose. Without it a text can wrap in the very room
+/// it asked for.
+const rounding = 0.05;
+
+/// As exact as browsers are, and never too little.
+fn roomFor(size: f64) f32 {
+    return @floatCast(@ceil(size * 64) / 64);
+}
+
 fn textBounds(attributed: id, width: f64) layout.Size {
     const huge = 1e7;
     const bounds = send(objc.Rect, attributed, "boundingRectWithSize:options:context:", .{
         objc.Size{ .width = width, .height = huge }, uses_line_fragment_origin, @as(?id, null),
     });
-    return .{ .w = @floatCast(@ceil(bounds.size.width)), .h = @floatCast(@ceil(bounds.size.height)) };
+    return .{ .w = roomFor(bounds.size.width), .h = roomFor(bounds.size.height) };
 }
 
 fn measureText(context: *anyopaque, max_width: ?f32) layout.Size {
@@ -1630,7 +1692,7 @@ fn measureText(context: *anyopaque, max_width: ?f32) layout.Size {
         break :natural entry.one_line.?;
     };
     const width = max_width orelse return one_line;
-    if (width >= one_line.w or entry.resolved.text.nowrap) return one_line;
+    if (width + rounding >= one_line.w or entry.resolved.text.nowrap) return one_line;
     return withoutHiddenLines(entry, textBounds(attributed, wrapWidth(entry, width)));
 }
 
@@ -1638,14 +1700,14 @@ fn measureText(context: *anyopaque, max_width: ?f32) layout.Size {
 fn withoutHiddenLines(entry: *Entry, size: layout.Size) layout.Size {
     const text = entry.resolved.text;
     if (text.max_lines == 0) return size;
-    return .{ .w = size.w, .h = @min(size.h, @ceil(lineHeightOf(text) * @as(f32, @floatFromInt(text.max_lines)))) };
+    return .{ .w = size.w, .h = @min(size.h, lineHeightOf(text) * @as(f32, @floatFromInt(text.max_lines))) };
 }
 
 /// How wide the lines of a text `width` wide may be. AppKit breaks a word too
 /// long for its line; unless `.overflowWrap` asks for it, CSS lets it stick
 /// out.
 fn wrapWidth(entry: *Entry, width: f32) f32 {
-    return @max(1, if (entry.resolved.text.breaks_words) width else @max(width, longestWord(entry)));
+    return @max(1, rounding + if (entry.resolved.text.breaks_words) width else @max(width, longestWord(entry)));
 }
 
 /// The longest word's width.
@@ -1669,7 +1731,7 @@ fn longestWord(entry: *Entry) f32 {
             const breaks = c == '-' and end > 1 and end < word.len and !std.ascii.isDigit(word[end]) and word[end] != '-';
             if (!breaks and end < word.len) continue;
             const size = send(objc.Size, objc.string(word[from..end]), "sizeWithAttributes:", .{attributes});
-            widest = @max(widest, @as(f32, @floatCast(@ceil(size.width))));
+            widest = @max(widest, roomFor(size.width));
             from = end;
         }
     }
@@ -1882,6 +1944,9 @@ fn fieldValues(node: *const UINode, buffer: *[128]u8) struct { value: ?[]const u
     }
 }
 
+/// Chrome's, whatever the field's own colour.
+const placeholder_color: Rgba = .{ .r = 117, .g = 117, .b = 117, .a = 1 };
+
 fn updateField(entry: *Entry) !void {
     const field = entry.inner.?;
     const text = entry.resolved.text;
@@ -1894,9 +1959,8 @@ fn updateField(entry: *Entry) !void {
     const values = fieldValues(entry.node, &buffer);
     // In vapor the default is the field's placeholder.
     if (values.default) |placeholder| {
-        // Browsers draw it in the field's own colour, half as strong.
         var faint = text;
-        faint.color.a *= 0.5;
+        faint.color = placeholder_color;
         const attributes = send(id, objc.class("NSMutableDictionary"), "dictionary", .{});
         set(attributes, NSFontAttributeName, fontOf(faint));
         set(attributes, NSForegroundColorAttributeName, nsColor(faint.color));
@@ -1941,8 +2005,10 @@ fn fieldHeight(entry: *Entry) f32 {
 
 fn measureField(context: *anyopaque, _: ?f32) layout.Size {
     const entry: *Entry = @ptrCast(@alignCast(context));
-    // About the 20 characters a browser makes room for.
-    return .{ .w = @ceil(entry.resolved.text.size * 10), .h = fieldHeight(entry) };
+    // The 20 characters a browser makes room for.
+    const look = entry.resolved.text;
+    const letter: f32 = @floatCast(fonts.averageWidth(fontOf(look)) orelse look.size / 2);
+    return .{ .w = @ceil(letter * 20), .h = fieldHeight(entry) };
 }
 
 fn narrowestField(_: *anyopaque) f32 {
@@ -2037,7 +2103,7 @@ fn updateArea(entry: *Entry) !void {
     const view = entry.document.?;
     // Not rounded, as the lines of other texts are: an editor draws its text
     // again on lines of this height, and over many the two would part.
-    entry.resolved.text.line_height = entry.resolved.text.lineHeight();
+    entry.resolved.text.line_height = lineHeightOf(entry.resolved.text);
     const look = entry.resolved.text;
     if (entry.attributes == null or !std.meta.eql(entry.attributes.?, look)) {
         entry.attributes = look;
@@ -2148,7 +2214,7 @@ fn measureArea(context: *anyopaque, _: ?f32) layout.Size {
     const letter = send(objc.Size, objc.string("0"), "sizeWithAttributes:", .{attributesOf(look)});
     return .{
         .w = @ceil(@as(f32, @floatCast(letter.width)) * areaCount(entry, "cols", 20)),
-        .h = look.lineHeight() * areaCount(entry, "rows", 2),
+        .h = lineHeightOf(look) * areaCount(entry, "rows", 2),
     };
 }
 
@@ -2173,7 +2239,7 @@ fn areaContent(entry: *const Entry) layout.Size {
     const used = send(objc.Rect, manager, "usedRectForTextContainer:", .{container});
     // The empty line after a last line break.
     const extra = send(objc.Rect, manager, "extraLineFragmentRect", .{});
-    const height = @max(used.origin.y + used.size.height, extra.origin.y + extra.size.height, entry.resolved.text.lineHeight());
+    const height = @max(used.origin.y + used.size.height, extra.origin.y + extra.size.height, lineHeightOf(entry.resolved.text));
     const padding = entry.resolved.layout.padding;
     return .{
         .w = @as(f32, @floatCast(@ceil(used.size.width))) + padding.left + padding.right,
@@ -2213,7 +2279,7 @@ fn drawPlaceholder(entry: *const Entry) void {
     const text = fieldValues(entry.node, &buffer).default orelse Native.attributeOf(entry.node, "placeholder") orelse return;
     // Browsers draw it in the area's own colour, half as strong.
     var faint = entry.resolved.text;
-    faint.color.a *= 0.5;
+    faint.color = placeholder_color;
     const inset = insetOf(entry);
     const area = rectOf(inset.left, inset.top, @max(0, entry.box.frame.w - inset.left - inset.right), @max(0, entry.box.frame.h - inset.top - inset.bottom));
     send(void, objc.string(text), "drawInRect:withAttributes:", .{ area, attributesOf(faint) });
@@ -3076,19 +3142,29 @@ fn drawRect(view: id, _: objc.Sel, _: objc.Rect) callconv(.c) void {
     if (entry.kind != .text) return;
     const attributed = entry.attributed orelse return;
     const padding = entry.resolved.layout.padding;
-    const width: f32 = @floatCast(size.width - padding.left - padding.right - border.left - border.right);
-    const height: f32 = @floatCast(size.height - padding.top - padding.bottom - border.top - border.bottom);
+    // As laid out; the view's own size is in whole pixels.
+    const frame = entry.box.frame;
+    const width = frame.w - padding.left - padding.right - border.left - border.right;
+    const height = frame.h - padding.top - padding.bottom - border.top - border.bottom;
     const share = alignmentOf(entry);
     const taken: layout.Size = if (share[0] + share[1] > 0) measureText(entry, width) else .{};
     const area = rectOf(
         padding.left + border.left + (width - taken.w) * share[0],
         padding.top + border.top + (height - taken.h) * share[1],
         // Not cut off when it may not wrap.
-        if (entry.resolved.text.nowrap and !entry.resolved.text.ellipsis) 1e7 else if (entry.resolved.text.ellipsis) width else wrapWidth(entry, width),
+        if (entry.resolved.text.nowrap and !entry.resolved.text.ellipsis) 1e7 else if (entry.resolved.text.ellipsis) width + rounding else wrapWidth(entry, width),
         withoutHiddenLines(entry, .{ .w = width, .h = height }).h,
     );
     const shortens = entry.resolved.text.ellipsis or entry.resolved.text.max_lines > 0;
     const options = uses_line_fragment_origin | (if (shortens) truncates_last_line else 0);
+    // Icons are drawn thin, as icon fonts ask browsers to with
+    // `-webkit-font-smoothing: antialiased`.
+    const context = if (entry.node.type == .Icon) send(?id, objc.class("NSGraphicsContext"), "currentContext", .{}) else null;
+    if (context) |graphics| {
+        send(void, graphics, "saveGraphicsState", .{});
+        CGContextSetShouldSmoothFonts(send(*anyopaque, graphics, "CGContext", .{}), false);
+    }
+    defer if (context) |graphics| send(void, graphics, "restoreGraphicsState", .{});
     send(void, attributed, "drawWithRect:options:context:", .{ area, options, @as(?id, null) });
 }
 
