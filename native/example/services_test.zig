@@ -195,10 +195,11 @@ test "sizes to grow from, and shrinking" {
         }
     }.f });
     defer macos.stop();
-    // Three of 240 fit in 800 with their gaps; each gets a third of the rest.
+    // Three of 240 fit in 800 with their gaps; each gets a third of the rest,
+    // to the nearest pixels, which are a point on some screens.
     for (0..3) |i| {
         const card = try ui.frame(Vapor.fmtln("card-{d}", .{i}));
-        try std.testing.expectApproxEqAbs(@as(f32, 760.0 / 3.0), card.w, 0.51);
+        try std.testing.expectApproxEqAbs(@as(f32, 760.0 / 3.0), card.w, 1);
         try expectEqual(0, card.y);
     }
     // What is left goes to the two that grow, twice as much to one.

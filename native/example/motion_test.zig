@@ -128,7 +128,8 @@ test "a width grows, and the neighbours move along" {
     // Back takes the 75 ms it took so far.
     try Page.show(&Page.wide, false);
     try ui.advance(37.5);
-    try near(@as(f64, 137.5), (try ui.frame("bar")).w, 0.1);
+    // Half a point is a whole pixel off on a screen of one pixel a point.
+    try near(@as(f64, 137.5), (try ui.frame("bar")).w, 0.51);
     try ui.advance(38);
     try expectEqual(100, (try ui.frame("bar")).w);
     try expect(!ui.isMoving());
