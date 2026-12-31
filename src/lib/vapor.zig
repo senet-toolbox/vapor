@@ -29,12 +29,12 @@ const Fetch = @import("fetch.zig");
 const Packer = @import("packer.zig");
 const ClassCache = @import("class_cache.zig").ClassCache;
 const NodeTables = @import("node_table.zig");
+const HashedKeyMap = @import("abstractions.zig").HashedKeyMap;
 const NodeTable = NodeTables.NodeTable;
 const DynamicObject = @import("dynamic.zig").DynamicObject;
 const StringTable = @import("string_table.zig").StringTable;
 const TextFieldTable = @import("text_field_table.zig").StringTable;
 const Components = @import("components.zig");
-const Accessibility = @import("accessibility.zig");
 const Polygons = @import("Polygon.zig").Polygons;
 const StorageTable = @import("storage_table.zig").StorageTable;
 const Structures = @import("structures/structures.zig");
@@ -153,11 +153,12 @@ pub const ArgsProto = EventsModule.ArgsProto;
 pub const ArgsTuple = EventsModule.ArgsTuple;
 pub const ErasedCallback = EventsModule.ErasedCallback;
 pub const assignUserId = EventsModule.assignUserId;
+pub const renameNode = EventsModule.renameNode;
 
 pub var callback_registry: std.AutoHashMap(u32, *const fn () void) = undefined;
 pub var ctx_callback_registry: std.AutoHashMap(u32, *Node) = undefined;
 
-pub var nodes_with_events: std.AutoHashMap(u32, *UINode) = undefined;
+pub var nodes_with_events: HashedKeyMap(u64, *UINode) = undefined;
 pub var hooks_inst_callbacks: std.AutoHashMap(u32, *const fn (HookContext) void) = undefined;
 pub var on_end_funcs: std.array_list.Managed(*const fn () void) = undefined;
 pub var on_end_ctx_funcs: std.array_list.Managed(*Node) = undefined;
@@ -319,8 +320,6 @@ pub fn init(config: VaporConfig) void {
     class_cache.on_evict = Packer.evict;
 
     Components.text_string_table = .init(allocator);
-    Accessibility.a11y_map = .init(allocator);
-    Accessibility.attribute_map = .init(allocator);
 
     string_table = StringTable.init(allocator);
     storage_table = StorageTable.init(allocator);
@@ -370,7 +369,7 @@ pub var next_global_listener_id: u32 = 1;
 /// `.onResize` callbacks, per element.
 pub var resize_callbacks: NodeTable(Kit.ResizeCallback) = undefined;
 fn initCalls(persistent_allocator: std.mem.Allocator) void {
-    nodes_with_events = std.AutoHashMap(u32, *UINode).init(persistent_allocator);
+    nodes_with_events = .init(persistent_allocator);
     hooks_inst_callbacks = std.AutoHashMap(u32, *const fn (HookContext) void).init(persistent_allocator);
     on_end_funcs = std.array_list.Managed(*const fn () void).init(persistent_allocator);
     on_end_ctx_funcs = std.array_list.Managed(*Node).init(persistent_allocator);
@@ -747,8 +746,6 @@ pub fn renderCycle(route_ptr: [*:0]u8) !void {
     clean_up_ctx = old_ctx;
     changed_route = false;
     class_cache.batchRemove();
-    Accessibility.a11y_map.prune(null);
-    Accessibility.attribute_map.prune(null);
     Components.text_string_table.prune(Components.dropText);
     element_registry.prune(null);
     button_callbacks.prune(null);
@@ -964,7 +961,7 @@ pub inline fn removeElementEventListener(
     event_type: types.EventType,
 ) ?usize {
     if (isWasi) {
-        var onid = hashKey(ui_node.uuid);
+        var onid: u32 = @truncate(ui_node.key);
         onid +%= @backingInt(event_type);
         const event_type_str = std.enums.tagName(types.EventType, event_type) orelse return null;
         Wasm.removeElementEventListener(ui_node.uuid.ptr, ui_node.uuid.len, event_type_str.ptr, event_type_str.len, onid);
@@ -1007,12 +1004,18 @@ pub inline fn registerHook(
 // The first node needs to be marked as false always
 /// Internal: marks the node's children for re-diffing.
 pub fn markChildrenDirty(node: *UINode) void {
-    if (node.parent != null) {
-        node.dirty = true;
-    }
+    if (node.parent != null) node.markDirty();
+    markSubtreeDirty(node);
+}
+
+fn markSubtreeDirty(node: *UINode) void {
+    if (node.first_child == null) return;
+    node.subtree_dirty = true;
+    node.children_changed = true;
     var children = node.children();
     while (children.next()) |child| {
-        markChildrenDirty(child);
+        child.dirty = true;
+        markSubtreeDirty(child);
     }
 }
 // The first node needs to be marked as false always
@@ -1021,6 +1024,9 @@ pub fn markChildrenNotDirty(node: *UINode) void {
     if (node.parent != null) {
         node.dirty = false;
     }
+    if (!node.subtree_dirty) return;
+    node.subtree_dirty = false;
+    node.children_changed = false;
     var children = node.children();
     while (children.next()) |child| {
         markChildrenNotDirty(child);
@@ -1073,6 +1079,8 @@ pub var ui_node_layout_info = packed struct {
     hooks_changed_offset: u32,
     morph_offset: u32,
     layer_offset: u32,
+    subtree_dirty_offset: u32,
+    children_changed_offset: u32,
 }{
     .ui_node_size = @sizeOf(UINode),
 
@@ -1085,7 +1093,7 @@ pub var ui_node_layout_info = packed struct {
     .classname_ptr_offset = @offsetOf(UINode, "class"),
 
     // --- Nested struct sizes and offsets ---
-    .hash_offset = @offsetOf(UINode, "hash"),
+    .hash_offset = @offsetOf(UINode, "key"),
     .style_changed_offset = @offsetOf(UINode, "style_changed"),
     .props_changed_offset = @offsetOf(UINode, "props_changed"),
     .dirty_offset = @offsetOf(UINode, "dirty"),
@@ -1096,6 +1104,8 @@ pub var ui_node_layout_info = packed struct {
     .hooks_changed_offset = @offsetOf(UINode, "hooks_changed"),
     .morph_offset = @offsetOf(UINode, "morph"),
     .layer_offset = @offsetOf(UINode, "layer"),
+    .subtree_dirty_offset = @offsetOf(UINode, "subtree_dirty"),
+    .children_changed_offset = @offsetOf(UINode, "children_changed"),
 };
 
 const HexModule = @import("hex.zig");

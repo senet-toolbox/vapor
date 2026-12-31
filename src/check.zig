@@ -33,6 +33,7 @@ const modules = .{
     @import("lib/accessibility.zig"),
     @import("lib/Animation.zig"),
     @import("lib/array.zig"),
+    @import("lib/boxes.zig"),
     @import("lib/bridge.zig"),
     @import("lib/CSSGenerator.zig"),
     @import("lib/class_cache.zig"),

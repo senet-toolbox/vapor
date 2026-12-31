@@ -330,6 +330,7 @@ pub const Testing = if (builtin.is_test) struct {
     pub const Packer = @import("lib/packer.zig");
     pub const Accessibility = @import("lib/accessibility.zig");
     pub const Components = @import("lib/components.zig");
+    pub const KeyGenerator = @import("lib/key.zig").KeyGenerator;
 } else struct {};
 
 // A test binary only collects test blocks from its own root module, so the
@@ -342,6 +343,7 @@ test {
     _ = @import("lib/Router.zig");
     _ = @import("lib/class_cache.zig");
     _ = @import("lib/node_table.zig");
+    _ = @import("lib/key.zig");
     _ = Fetch;
     _ = @import("lib/storage.zig");
     _ = @import("lib/element.zig");

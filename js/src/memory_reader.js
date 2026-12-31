@@ -120,10 +120,42 @@ function getMemoryView() {
   return memoryView;
 }
 
+/** Whether a node, or anything under it, is to be updated or placed. */
+export function nodeChanged(offset) {
+  const view = getMemoryView();
+  return (
+    view.getUint8(offset + uiNodeLayoutInfo.dirtyOffset) !== 0 ||
+    view.getUint8(offset + uiNodeLayoutInfo.subtreeDirtyOffset) !== 0
+  );
+}
+
+/** Whether children were added to a node, taken from it or moved in it. */
+export function childrenChanged(offset) {
+  return getMemoryView().getUint8(offset + uiNodeLayoutInfo.childrenChangedOffset) !== 0;
+}
+
+/** A node's id. */
+export function readNodeId(offset) {
+  const view = getMemoryView();
+  const ptr = view.getUint32(offset + uiNodeLayoutInfo.idPtrOffset, true);
+  return ptr ? readWasmString(ptr, view.getUint32(offset + uiNodeLayoutInfo.idPtrOffset + 4, true)) : "";
+}
+
+/**
+ * Reads a node. One that isn't dirty has nothing to update, so only its
+ * identity and its layer are read.
+ */
 export function readUINode(offset) {
   const view = getMemoryView();
 
-  const isDirty = view.getUint8(offset + uiNodeLayoutInfo.dirtyOffset);
+  if (!view.getUint8(offset + uiNodeLayoutInfo.dirtyOffset)) {
+    return {
+      id: readNodeId(offset),
+      isDirty: false,
+      offset,
+      layer: view.getUint8(offset + uiNodeLayoutInfo.layerOffset),
+    };
+  }
 
   const onCallbacksOffsetMount = view.getUint32(
     offset + uiNodeLayoutInfo.onCallbacksOffset,
@@ -140,54 +172,13 @@ export function readUINode(offset) {
     true,
   );
 
-  // Fast path for non-dirty nodes
-  if (!isDirty) {
-    const hash = Number(
-      view.getUint32(offset + uiNodeLayoutInfo.hashOffset, true),
-    );
-    const idPtr = view.getUint32(offset + uiNodeLayoutInfo.idPtrOffset, true);
-    const idLen = view.getUint32(
-      offset + uiNodeLayoutInfo.idPtrOffset + 4,
-      true,
-    );
-    const id = idPtr ? readWasmString(idPtr, idLen) : "";
-    return {
-      id,
-      isDirty: false,
-      // Minimal fields - rest undefined/default
-      elemType: 0,
-      index: 0,
-      textPtr: 0,
-      textLen: 0,
-      hrefPtr: 0,
-      hrefLen: 0,
-      offset,
-      styleId: "",
-      changedStyle: 0,
-      changedProps: 0,
-      hooks: {},
-      hash,
-      onCallbacks: [
-        onCallbacksOffsetMount >>> 0,
-        onCallbacksOffsetUpdate >>> 0,
-        onCallbacksOffsetDestroy >>> 0,
-      ],
-      hooksChanged: 0,
-      morph: false,
-      layer: 0,
-    };
-  }
-
   // Full read for dirty nodes
   const elemType = view.getUint8(offset + uiNodeLayoutInfo.elemTypeOffset);
   const index = view.getUint32(offset + uiNodeLayoutInfo.indexOffset, true);
-  const idPtr = view.getUint32(offset + uiNodeLayoutInfo.idPtrOffset, true);
-  const idLen = view.getUint32(offset + uiNodeLayoutInfo.idPtrOffset + 4, true);
-  const id = idPtr ? readWasmString(idPtr, idLen) : "";
-  const hash = Number(
-    view.getUint32(offset + uiNodeLayoutInfo.hashOffset, true),
-  );
-  // readtime += performance.now() - start;
+  const id = readNodeId(offset);
+  // The key's two halves; see `KeyGenerator` in key.zig.
+  const hash = view.getUint32(offset + uiNodeLayoutInfo.hashOffset, true);
+  const hashHigh = view.getUint32(offset + uiNodeLayoutInfo.hashOffset + 4, true);
 
   let textPtr = 0,
     textLen = 0;
@@ -292,6 +283,7 @@ export function readUINode(offset) {
     changedProps: view.getUint8(offset + uiNodeLayoutInfo.propsChangedOffset),
     hooks,
     hash,
+    hashHigh,
     accessibility,
     onCallbacks: [
       onCallbacksOffsetMount >>> 0,
@@ -305,11 +297,24 @@ export function readUINode(offset) {
   };
 }
 
-// ✅ Faster: Reuse decoder (2-3x faster)
 const textDecoder = new TextDecoder();
+let memoryBytes = null;
 
 export function readWasmString(ptr, len) {
   if (len === 0) return "";
-  const bytes = new Uint8Array(wasmInstance.memory.buffer, ptr, len);
-  return textDecoder.decode(bytes);
+  if (memoryBytes?.buffer !== wasmInstance.memory.buffer) {
+    memoryBytes = new Uint8Array(wasmInstance.memory.buffer);
+  }
+  // Ids and labels, most of what is read, are a few ASCII characters: calling
+  // the decoder takes longer than reading those here.
+  if (len <= 24) {
+    let text = "";
+    for (let i = ptr >>> 0, end = i + len; i < end; i++) {
+      const byte = memoryBytes[i];
+      if (byte > 127) return textDecoder.decode(memoryBytes.subarray(ptr >>> 0, end));
+      text += String.fromCharCode(byte);
+    }
+    return text;
+  }
+  return textDecoder.decode(memoryBytes.subarray(ptr >>> 0, (ptr >>> 0) + len));
 }

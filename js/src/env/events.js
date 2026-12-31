@@ -156,9 +156,9 @@ export const eventsBindings = {
 
       eventStorage[callback_id] = event;
       wasmInstance.dispatchNodeEvent(
-        nodeInfo.node_ptr,
+        nodeInfo.hash,
+        nodeInfo.hashHigh,
         EventType[event_type],
-        callback_id,
       );
       return false;
     };

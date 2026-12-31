@@ -27,6 +27,7 @@ const StringTable = @import("string_table.zig").StringTable;
 
 const PackedFieldPtrs = @import("UITree.zig").PackedFieldPtrs;
 const Packer = @import("packer.zig");
+const class_cache = @import("class_cache.zig");
 const buildClassString = @import("UITree.zig").buildClassString;
 const markStyleGroups = @import("UITree.zig").markStyleGroups;
 
@@ -35,6 +36,27 @@ const Accessibility = @import("accessibility.zig");
 const VisualModule = @import("configure/visual.zig");
 const configureVisual = VisualModule.configureVisual;
 pub const checkVisual = VisualModule.checkVisual;
+
+/// Where a style group's data is stored in the current render, for the
+/// elements that set nothing in it: they all have the same one, so only the
+/// first packs, hashes and looks it up.
+pub fn Default(comptime T: type) type {
+    return struct {
+        const Self = @This();
+
+        epoch: u32 = 0,
+        hash: u32 = 0,
+        ptr: ?*const T = null,
+
+        pub fn get(self: *const Self) ?*const T {
+            return if (self.epoch == class_cache.epoch) self.ptr else null;
+        }
+
+        pub fn set(self: *Self, hash: u32, ptr: *const T) void {
+            self.* = .{ .epoch = class_cache.epoch, .hash = hash, .ptr = ptr };
+        }
+    };
+}
 
 /// Stores `data` under `hash` in `cache`, reusing the existing slot or taking a
 /// new one from `pool`; returns the stored pointer.
@@ -81,13 +103,21 @@ const configureInteractive = MotionModule.configureInteractive;
 
 pub var inherited_color: ?Vapor.Types.Color = null;
 
+/// The style `elem_decl` was given, `storage` holding it if it was a `Style`.
+fn resolvedStyle(elem_decl: ElemDecl, storage: *types.ResolvedStyle) ?*const types.ResolvedStyle {
+    if (elem_decl.resolved_style) |style| return style;
+    storage.* = .from(elem_decl.style orelse return null);
+    return storage;
+}
+
 /// Configures the node currently open in `ui_ctx` from `elem_decl`: assigns its
 /// id, packs its style and computes the hashes the reconciler compares.
 pub fn configure(ui_ctx: *UIContext, elem_decl: ElemDecl) *UINode {
     const stack = ui_ctx.stack orelse @panic("vapor: a component was created outside a render function");
     const current_open = stack.ptr orelse @panic("vapor: a component was created outside a render function");
     const parent = current_open.parent orelse @panic("vapor: element has no parent");
-    const style = elem_decl.style;
+    var own_style: types.ResolvedStyle = undefined;
+    const style = resolvedStyle(elem_decl, &own_style);
 
     // Early exit if style hasn't changed
 
@@ -98,7 +128,7 @@ pub fn configure(ui_ctx: *UIContext, elem_decl: ElemDecl) *UINode {
     }
 
     if (style != null and style.?.id != null) {
-        current_open.uuid = style.?.id.?;
+        Vapor.renameNode(current_open, style.?.id.?);
     }
     current_open.finger_print +%= parent.finger_print;
     current_open.finger_print +%= @backingInt(current_open.type);
@@ -200,18 +230,6 @@ pub fn configure(ui_ctx: *UIContext, elem_decl: ElemDecl) *UINode {
         var hash_r: u32 = 0;
         var hash_tv: u32 = 0;
 
-        packed_position = .{};
-        packed_layout = .{};
-        packed_margins_paddings = .{};
-        packed_visual = .{};
-        packed_animations = .{};
-        packed_interactive = .{};
-        packed_transition = .{};
-        packed_layer = .{ .Grid = .{} };
-        packed_transforms = .{};
-        packed_responsive = .{};
-        target_packed_visual = .{};
-
         current_open.packed_field_ptrs = PackedFieldPtrs{};
 
         var additional_classes: ?[]const u8 = null;
@@ -226,7 +244,8 @@ pub fn configure(ui_ctx: *UIContext, elem_decl: ElemDecl) *UINode {
         hash_v = configureVisual(current_open, s);
 
         if (s.target_visual) |visual| {
-            checkVisual(&visual, &target_packed_visual);
+            target_packed_visual = .{};
+            checkVisual(visual, &target_packed_visual);
             hash_tv = std.hash.XxHash32.hash(0, std.mem.asBytes(&target_packed_visual));
         }
 
@@ -267,7 +286,7 @@ pub fn configure(ui_ctx: *UIContext, elem_decl: ElemDecl) *UINode {
             break :outer_style;
         }
         // This adds 2ms for 10000 nodes
-        buildClassString(
+        const class_hash = buildClassString(
             &current_open.packed_field_ptrs.?,
             current_open,
             hash_l,
@@ -281,13 +300,14 @@ pub fn configure(ui_ctx: *UIContext, elem_decl: ElemDecl) *UINode {
             hash_tv,
             s.style_id,
             additional_classes,
-        ) catch |err| {
+        ) catch |err| blk: {
             Vapor.report.err("Could not build class string {any}", .{err});
+            break :blk 0;
         };
+        foldClass(current_open, class_hash);
         Vapor.generator.writeInheritedHover(current_open);
     }
 
-    foldClassIntoStyleHash(current_open);
     current_open.state_type = elem_decl.state_type;
     current_open.aria_label = elem_decl.aria_label;
     current_open.alt = elem_decl.alt;
@@ -308,7 +328,8 @@ pub fn configure(ui_ctx: *UIContext, elem_decl: ElemDecl) *UINode {
 pub fn configureByNode(ui_node: ?*UINode, elem_decl: ElemDecl) *UINode {
     const current_open = ui_node orelse @panic("vapor: configure called without a node");
     const parent = current_open.parent orelse @panic("vapor: element has no parent");
-    const style = elem_decl.style orelse @panic("vapor: configureByNode called without a style");
+    var own_style: types.ResolvedStyle = undefined;
+    const style = resolvedStyle(elem_decl, &own_style) orelse @panic("vapor: configureByNode called without a style");
     inherited_color = null;
 
     // Early exit if style hasn't changed
@@ -319,7 +340,7 @@ pub fn configureByNode(ui_node: ?*UINode, elem_decl: ElemDecl) *UINode {
     }
 
     if (style.id != null) {
-        current_open.uuid = style.id.?;
+        Vapor.renameNode(current_open, style.id.?);
     }
     current_open.finger_print +%= parent.finger_print;
     current_open.finger_print +%= @backingInt(current_open.type);
@@ -496,28 +517,6 @@ pub fn configureByNode(ui_node: ?*UINode, elem_decl: ElemDecl) *UINode {
     var hash_r: u32 = 0;
     var hash_tv: u32 = 0;
 
-    hash_l = 0;
-    hash_v = 0;
-    hash_p = 0;
-    hash_mp = 0;
-    hash_i = 0;
-    hash_a = 0;
-    hash_t = 0;
-    hash_r = 0;
-    hash_tv = 0;
-
-    packed_position = .{};
-    packed_layout = .{};
-    packed_margins_paddings = .{};
-    packed_visual = .{};
-    packed_animations = .{};
-    packed_interactive = .{};
-    packed_transition = .{};
-    packed_layer = .{ .Grid = .{} };
-    packed_transforms = .{};
-    packed_responsive = .{};
-    target_packed_visual = .{};
-
     current_open.packed_field_ptrs = PackedFieldPtrs{};
 
     var additional_classes: ?[]const u8 = null;
@@ -532,7 +531,8 @@ pub fn configureByNode(ui_node: ?*UINode, elem_decl: ElemDecl) *UINode {
     hash_v = configureVisual(current_open, style);
 
     if (style.target_visual) |visual| {
-        checkVisual(&visual, &target_packed_visual);
+        target_packed_visual = .{};
+        checkVisual(visual, &target_packed_visual);
         hash_tv = std.hash.XxHash32.hash(0, std.mem.asBytes(&target_packed_visual));
     }
 
@@ -565,7 +565,7 @@ pub fn configureByNode(ui_node: ?*UINode, elem_decl: ElemDecl) *UINode {
     }
 
     // This adds 2ms for 10000 nodes
-    buildClassString(
+    const class_hash = buildClassString(
         &current_open.packed_field_ptrs.?,
         current_open,
         hash_l,
@@ -579,12 +579,13 @@ pub fn configureByNode(ui_node: ?*UINode, elem_decl: ElemDecl) *UINode {
         hash_tv,
         style.style_id,
         additional_classes,
-    ) catch |err| {
+    ) catch |err| blk: {
         Vapor.report.err("Could not build class string {any}", .{err});
+        break :blk 0;
     };
+    foldClass(current_open, class_hash);
     Vapor.generator.writeInheritedHover(current_open);
 
-    foldClassIntoStyleHash(current_open);
     current_open.state_type = elem_decl.state_type;
     current_open.aria_label = elem_decl.aria_label;
     current_open.alt = elem_decl.alt;
@@ -769,7 +770,6 @@ pub fn configurePlainByNode(ui_node: ?*UINode, elem_decl: ElemDecl) *UINode {
     current_open.props_hash = current_open.finger_print;
 
     // this adds 60ms
-    foldClassIntoStyleHash(current_open);
     current_open.state_type = elem_decl.state_type;
     current_open.aria_label = elem_decl.aria_label;
     current_open.alt = elem_decl.alt;
@@ -783,37 +783,32 @@ pub fn configurePlainByNode(ui_node: ?*UINode, elem_decl: ElemDecl) *UINode {
 /// classes, which the style group hashes leave out. The runtime caches class
 /// attributes by `style_hash`, so without this two elements with the same
 /// styles but different classes both got the first one's attribute.
-fn foldClassIntoStyleHash(node: *UINode) void {
-    if (node.style_hash == 0) return;
-    const class = node.class orelse return;
-    node.style_hash +%= hashKey(class);
+/// `class_hash` is `buildClassString`'s.
+fn foldClass(node: *UINode, class_hash: u32) void {
+    if (node.style_hash == 0 or node.class == null) return;
+    node.style_hash +%= class_hash;
 }
 
 /// Keeps the element's ARIA and `.attribute` attributes for the runtime and
 /// the prerenderer to write, and folds them into its fingerprint so a change
 /// to any of them, or one going away, updates the element.
-fn recordAttributes(current_open: *UINode, elem_decl: ElemDecl) void {
-    const key = hashKey(current_open.uuid);
-    if (elem_decl.accessibility) |accessibility| {
-        Accessibility.a11y_map.put(key, accessibility) catch |err| {
+fn recordAttributes(node: *UINode, elem_decl: ElemDecl) void {
+    if (elem_decl.accessibility_ptr orelse if (elem_decl.accessibility) |*own| own else null) |aria| {
+        if (Vapor.arena(.frame).create(Accessibility.Accessibility)) |copy| {
+            copy.* = aria.*;
+            node.aria = copy;
+            node.accessibility = true;
+        } else |err| {
             Vapor.report.err("Error adding accessibility {any}", .{err});
-        };
-        current_open.accessibility = true;
-        current_open.finger_print +%= hashKey(Accessibility.toAttributeString(accessibility));
-    } else {
-        // Read beside the attributes below, so an earlier render's must go.
-        _ = Accessibility.a11y_map.fetchRemove(key);
+        }
+        node.finger_print +%= hashKey(Accessibility.toAttributeString(aria.*));
     }
     if (elem_decl.attributes) |attributes| {
-        Accessibility.attribute_map.put(key, attributes) catch |err| {
-            Vapor.report.err("Error adding attributes {any}", .{err});
-        };
-        current_open.accessibility = true;
+        node.attributes = attributes;
+        node.accessibility = true;
         for (attributes) |attr| {
-            current_open.finger_print +%= hashKey(attr.name);
-            current_open.finger_print +%= hashKey(attr.value) *% 31;
+            node.finger_print = node.finger_print *% 31 +% hashKey(attr.name);
+            node.finger_print = node.finger_print *% 31 +% hashKey(attr.value);
         }
-    } else {
-        _ = Accessibility.attribute_map.fetchRemove(key);
     }
 }

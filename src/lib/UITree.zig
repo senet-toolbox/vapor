@@ -86,14 +86,25 @@ pub const UINode = struct {
     props_changed: bool = false,
     hooks_hash: u32 = 0,
     hooks_changed: bool = false,
-    hash: u32 = 0,
+    /// The element's identity: what the reconciler matches it by, and what its
+    /// callbacks are stored under. See `KeyGenerator`; 0 before it has an id.
+    key: u64 = 0,
+    /// Set on every ancestor of a dirty node, so the runtime can pass over the
+    /// parts of the page a render left alone.
+    subtree_dirty: bool = false,
+    /// Children were added, removed or moved: their places need checking.
+    children_changed: bool = false,
     level: ?u8 = null,
     video: ?*const types.Video = null,
     event_handlers: ?*Vapor.EventHandlers = null,
     on_hover: bool = false,
     on_leave: bool = false,
     name: ?[]const u8 = null,
+    /// Whether either of the two below is set, for the runtime.
     accessibility: bool = false,
+    aria: ?*const Accessibility = null,
+    /// `.attribute` pairs, written beside the ARIA attributes.
+    attributes: ?[]const types.Attribute = null,
     direction: Direction = .row,
     column_count: ?u8 = null,
     spacing: ?u8 = null,
@@ -123,6 +134,16 @@ pub const UINode = struct {
     layer: Vapor.Types.Layers = .none,
     target: ?[]const u8 = null,
     cycle: bool = true,
+
+    /// Marks this node as one the runtime has to update.
+    pub fn markDirty(self: *UINode) void {
+        self.dirty = true;
+        var ancestor = self.parent;
+        while (ancestor) |node| : (ancestor = node.parent) {
+            if (node.subtree_dirty) return;
+            node.subtree_dirty = true;
+        }
+    }
 
     /// Add a child to this node (prepends - O(1))
     /// Note: Children will be in reverse order of insertion
@@ -237,6 +258,7 @@ pub fn initContext(ui_ctx: *UIContext) !void {
     // Either change the init function to return a pointer directly
     const node_ptr = try ui_ctx.init(null, EType.Block);
     node_ptr.uuid = "fabric_root_id";
+    node_ptr.key = KeyGenerator.keyOf(node_ptr.uuid);
     node_ptr.dirty = false;
     ui_ctx.root = node_ptr;
     const item: *Item = try ui_ctx.memory_pool.create();
@@ -277,19 +299,14 @@ pub var uuid_depth: usize = 0;
 fn setUUID(parent: *UINode, child: *UINode) void {
     child.index = parent.children_count - 1; // positional index for layout/whatever
 
-    if (child.uuid.len == 0) {
-        const unkeyed_index = parent.unkeyed_child_count;
-        parent.unkeyed_child_count += 1;
-
-        const key = KeyGenerator.generateKey(
-            &child.uuid_buf,
-            child.type,
-            parent.uuid,
-            uuid_depth,
-            unkeyed_index, // pass it in instead of using global state
-        );
-        child.uuid = key;
+    if (child.uuid.len > 0) {
+        child.key = KeyGenerator.keyOf(child.uuid);
+        return;
     }
+    const unkeyed_index = parent.unkeyed_child_count;
+    parent.unkeyed_child_count += 1;
+    child.key = KeyGenerator.generateKey(child.type, parent.key, unkeyed_index);
+    child.uuid = KeyGenerator.generateId(&child.uuid_buf, child.type, child.key);
 }
 
 pub var cache_count: u32 = 0;
@@ -325,8 +342,6 @@ pub fn open(ui_ctx: *UIContext, elem_decl: ElemDecl) !*UINode {
 
     setUUID(current_open, node);
 
-    node.hash = hashKey(node.uuid);
-
     if (!node.can_have_children) {
         ui_ctx.close();
     }
@@ -351,8 +366,6 @@ pub fn openUnattached(ui_ctx: *UIContext, elem_decl: ElemDecl) !*UINode {
     }
 
     setUUID(current_open, node);
-
-    node.hash = hashKey(node.uuid);
 
     uuid_depth -= 1;
 
@@ -422,7 +435,8 @@ fn markClasses(hashes: [10]u32) void {
     }
 }
 
-/// The node's class attribute, built from its style group hashes.
+/// Sets the node's class attribute, built from its style group hashes, and
+/// returns the hash of everything that went into it.
 pub fn buildClassString(
     field_ptrs: *const PackedFieldPtrs,
     current_open: *UINode,
@@ -438,7 +452,7 @@ pub fn buildClassString(
     /// `.class(...)`: written first, then the generated classes.
     user_class: ?[]const u8,
     additional_classes: ?[]const u8,
-) !void {
+) !u32 {
     const hashes = [10]u32{ 0, hash_l, hash_p, hash_m, hash_v, hash_a, hash_i, hash_t, hash_r, hash_tv };
 
     // The class string is cached by everything that goes into it: the group
@@ -451,12 +465,12 @@ pub fn buildClassString(
     const used = usedGroups(field_ptrs, hashes);
     markClasses(used);
     // Configured again with the same style: the class string is already set.
-    if (std.mem.eql(u32, &current_open.style_hashes, &used)) return;
+    if (std.mem.eql(u32, &current_open.style_hashes, &used)) return combined;
     current_open.style_hashes = used;
 
     if (Vapor.class_cache.getClassString(combined)) |cached| {
         current_open.class = cached;
-        return;
+        return combined;
     }
 
     var writer: Writer = undefined;
@@ -522,7 +536,7 @@ pub fn buildClassString(
         writer.writeByte(' ') catch return error.CouldNotAllocate;
     }
 
-    if (writer.buffer[0..writer.pos].len == 0) return;
+    if (writer.buffer[0..writer.pos].len == 0) return combined;
 
     const full_class = std.fmt.allocPrint(Vapor.arena(.frame), "{s}{s}", .{ writer.buffer[0..writer.pos], additional_classes orelse "" }) catch |err| {
         Vapor.report.err("Could not create string {any} To many classes have been created", .{err});
@@ -530,6 +544,7 @@ pub fn buildClassString(
     };
     // Cached for later renders; without the cache this render still works.
     current_open.class = Vapor.class_cache.putClassString(combined, full_class) catch full_class;
+    return combined;
 }
 
 // TODO: Hashing the value is slow, we need to create a better hashmap system

@@ -12,6 +12,23 @@ const resizeCallbacks = new Map();
 // observe again (which would report the size again and rerender).
 const resizeWatched = new Map();
 
+/**
+ * Calls `use` with the element that has this id once the render going on is
+ * on the page: it may still create the element, or replace the one that has
+ * the id now. Asked for outside a render, the element may come with the next.
+ */
+function whenRendered(elementId, use) {
+  queueMicrotask(() => {
+    const element = document.getElementById(elementId);
+    if (element) return use(element);
+    requestAnimationFrame(() => {
+      const late = document.getElementById(elementId);
+      if (late) use(late);
+      else console.warn(`Element ${elementId} not found, so it is not observed`);
+    });
+  });
+}
+
 export const observersBindings = {
   // Intersection Observer
   createObserverWasm(id_ptr, optionsPtr) {
@@ -57,24 +74,13 @@ export const observersBindings = {
     const id = id_ptr >>> 0;
     const elementId = readWasmString(elementPtr, elementLen);
     const observer = observers.get(id);
-    let element = document.getElementById(elementId);
-    if (!element) {
-      requestAnimationFrame(() => {
-        element = document.getElementById(elementId);
-        if (!element) {
-          console.warn(
-            `Could not Observe: Element with id ${elementId} not found`,
-          );
-          return;
-        }
-        element.dataset.index = index;
-        observer.observe(element);
-      });
-      return;
-    }
-
-    element.dataset.index = index;
-    observer.observe(element);
+    const observe = (element) => {
+      element.dataset.index = index;
+      observer.observe(element);
+    };
+    const element = document.getElementById(elementId);
+    if (element) observe(element);
+    else whenRendered(elementId, observe);
   },
   reinitObserverWasm(id_ptr) {
     const id = id_ptr >>> 0;
@@ -196,15 +202,7 @@ export const observersBindings = {
     // Track callbackId per element so we can dispatch correctly
     resizeCallbacks.get(id).set(elementId, callbackId);
 
-    // The element is looked up once this render is on the page: the render
-    // calling this can still replace the element that has the id now (a
-    // prerendered one is rebuilt when the app takes the page over).
-    requestAnimationFrame(() => {
-      const element = document.getElementById(elementId);
-      if (!element) {
-        console.warn(`Element ${elementId} not found for resize observation`);
-        return;
-      }
+    whenRendered(elementId, (element) => {
       const watched = resizeWatched.get(id);
       if (watched.has(element)) return;
       watched.add(element);

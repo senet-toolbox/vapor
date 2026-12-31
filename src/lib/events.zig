@@ -9,6 +9,7 @@ const UINode = @import("UITree.zig").UINode;
 const Wasm = @import("wasm.zig");
 const std = @import("std");
 const types = @import("types.zig");
+const KeyGenerator = @import("key.zig").KeyGenerator;
 
 pub const EventHandler = struct {
     type: Vapor.EventType,
@@ -111,11 +112,15 @@ pub export fn dispatchEvent(event_type_int: u32, callback_id: u32) void {
 
 /// We cannot use hash here since has is determeined by the node itself, so if a user create an id, then the hash will be different,
 /// the hash is basied on depth ect, while id is user diefined so we must hash the id
-pub export fn dispatchNodeEvent(ui_node: *UINode, event_type_int: u32) void {
+///
+/// The runtime names the element by its key, in two halves: its node moves
+/// with every render.
+pub export fn dispatchNodeEvent(key_low: u32, key_high: u32, event_type_int: u32) void {
+    const ui_node = Vapor.nodes_with_events.get(joinKey(key_low, key_high)) orelse return;
     const handlers = ui_node.event_handlers orelse return;
     const event_type: Vapor.EventType = @fromBackingInt(@intCast(event_type_int));
 
-    var type_onid = Vapor.hashKey(ui_node.uuid);
+    var type_onid = key_low;
     type_onid +%= @backingInt(event_type);
     var event = Event{
         .id = type_onid,
@@ -161,8 +166,7 @@ pub fn attachEventCtxCallback(ui_node: *UINode, event_type: Vapor.EventType, cb:
 
     try ui_node.event_handlers.?.handlers.append(Vapor.arena(.frame), erased);
 
-    const onid = Vapor.hashKey(ui_node.uuid);
-    try Vapor.nodes_with_events.put(onid, ui_node);
+    try Vapor.nodes_with_events.put(ui_node.key, ui_node);
 }
 
 /// Calls `cb` with the event whenever `event_type` fires on the node.
@@ -335,33 +339,58 @@ pub const ErasedCallback = struct {
 };
 
 /// Gives `node` a caller-chosen id (`.id()`, `.src()`).
-///
-/// Everything keyed by the node's hash has to follow the new id. JS reports a
-/// button click by `node.hash`, and the generated id the node had is handed
-/// back to its parent (`refundUnkeyedSlot`) for the next unkeyed sibling. Left
-/// under the old hash, a button's callback was overwritten by that sibling's,
-/// so every `.id()`'d button in a row ran the last one's handler.
 pub fn assignUserId(node: *UINode, new_id: []const u8) void {
-    const old_hash = node.hash;
     node.refundUnkeyedSlot();
+    renameNode(node, new_id);
+}
+
+/// Changes `node`'s id.
+///
+/// Everything stored under the node's key has to follow the new id. JS reports
+/// a button click by the node's key, and the generated id the node had is
+/// handed back to its parent (`refundUnkeyedSlot`) for the next unkeyed
+/// sibling. Left under the old key, a button's callback was overwritten by
+/// that sibling's, so every `.id()`'d button in a row ran the last one's
+/// handler.
+pub fn renameNode(node: *UINode, new_id: []const u8) void {
+    if (std.mem.eql(u8, node.uuid, new_id)) return;
+    const old_key = node.key;
     node.uuid = new_id;
-    node.hash = Vapor.hashKey(new_id);
-    if (old_hash == node.hash) return;
-    moveEntry(&Vapor.button_callbacks, old_hash, node.hash);
-    moveEntry(&Vapor.element_registry, old_hash, node.hash);
+    node.key = KeyGenerator.keyOf(new_id);
+    if (old_key == node.key) return;
+    moveEntry(&Vapor.button_callbacks, old_key, node.key);
+    moveEntry(&Vapor.element_registry, old_key, node.key);
+    moveEntry(&Vapor.nodes_with_events, old_key, node.key);
 }
 
 /// Moves `map`'s entry from key `from` to key `to`.
-pub fn moveEntry(map: anytype, from: u32, to: u32) void {
+pub fn moveEntry(map: anytype, from: u64, to: u64) void {
     const kv = map.fetchRemove(from) orelse return;
     map.put(to, kv.value) catch |err| {
         Vapor.report.err("assignUserId: could not re-register entry, it is lost: {any}", .{err});
     };
 }
 
-// The JS/WASM side calls back with the id:
+fn joinKey(low: u32, high: u32) u64 {
+    return @as(u64, high) << 32 | low;
+}
+
+/// Runs the callback of the button the runtime reports a click on, by its key.
+pub export fn clickButton(key_low: u32, key_high: u32) void {
+    var erased = Vapor.button_callbacks.get(joinKey(key_low, key_high)) orelse {
+        Vapor.report.err("The clicked button has no callback", .{});
+        return;
+    };
+    erased.call();
+    if (Vapor.mode == .atomic) {
+        Vapor.cycle();
+    }
+}
+
+// The JS/WASM side calls back with the id of an interval, a timeout or a view
+// transition:
 pub export fn invokeErasedCallback(id: u32) void {
-    var erased = Vapor.button_callbacks.get(id) orelse Vapor.erased_registry.get(id) orelse {
+    var erased = Vapor.erased_registry.get(id) orelse {
         Vapor.report.err("Erased Callback not found {d}", .{id});
         return;
     };

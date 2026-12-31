@@ -8,7 +8,9 @@ import {
   wasmInstance,
   readRenderCommand,
   readUINode,
-  activeNodeIds,
+  readNodeId,
+  nodeChanged,
+  childrenChanged,
   readWasmString,
   rerenderRoute,
   text_data,
@@ -34,7 +36,7 @@ import {
   createElementByType,
 } from "./create_element.js";
 
-export { animateExit, clearIntervalsForRoute, recurseDestroy, runLeftPageDestroyHooks } from "./teardown.js";
+export { animateExit, clearIntervalsForRoute, runLeftPageDestroyHooks } from "./teardown.js";
 export { attachElementListeners, createElementByType } from "./create_element.js";
 
 // Component type constants
@@ -177,16 +179,20 @@ export function setupElement(element, uinode) {
     element.className = iconName + " " + uinode.styleId;
   }
 
+  register(element, uinode);
+}
+
+/** Records what events on the element, and its removal, need to know. */
+function register(element, uinode) {
   domNodeRegistry.set(uinode.id, {
     elementType: uinode.elemType,
-    node_ptr: uinode.offset,
     domNode: element,
     exitAnimationId: uinode.exitAnimationId,
     destroyId: uinode.hooks.destroyId > 0 ? uinode.hooks.destroyId : null,
     hash: uinode.hash,
+    hashHigh: uinode.hashHigh,
     destroy_hash: uinode.onCallbacks[2],
   });
-  // tRegistry += performance.now() - s;
 }
 
 /**
@@ -379,8 +385,6 @@ export function generateSections(virtual, virtual_ptr, layout) {
       return;
     }
 
-    activeNodeIds.add(renderCmd.id);
-
     let element = createElementByType(renderCmd);
 
     if (!element) continue; // Skip if element creation failed
@@ -435,21 +439,20 @@ const LAYER_ROOTS = {
 function getLayerRoot(layerKind) {
   if (!layerKind) return null;
   const id = LAYER_ROOTS[layerKind];
-  return id ? document.getElementById(id) : null;
+  if (!id) return null;
+  // The registry has the one in a part of the page still being built.
+  return document.getElementById(id) ?? domNodeRegistry.get(id)?.domNode ?? null;
 }
 
 /**
  * The element to insert the sibling before `from` ahead of: the first sibling
- * from `from` on that has an element in `parent`. Siblings are placed last
- * to first, so those after are already in place; one with no element (a
+ * from `from` on that has an element in `parent`. One with no element (a
  * `Null()` placeholder) or in another parent (a layer) is passed over, or
  * what comes before it would be put at the end.
  */
-function getValidAnchor(parent, uinodes, from) {
-  for (let j = from; j < uinodes.length; j++) {
-    const nextId = uinodes[j][0]?.id;
-    if (!nextId) continue;
-    const candidate = document.getElementById(nextId);
+function getValidAnchor(parent, pointers, from) {
+  for (let j = from; j < pointers.length; j++) {
+    const candidate = document.getElementById(readNodeId(pointers[j]));
     if (candidate && candidate.parentNode === parent) return candidate;
   }
   return null;
@@ -492,159 +495,115 @@ function placeElement(element, parent, anchor, uinode) {
   }
   parent.insertBefore(element, anchor);
 }
+
+/** Puts an element the page already has before `anchor`, unless it is there. */
+function keepInPlace(element, parent, anchor, uinode) {
+  const layerRoot = uinode.layer > 0 ? getLayerRoot(uinode.layer) : null;
+  if (uinode.layer > 0) {
+    // Layered: in its layer's root, its place among its siblings is no matter.
+    if (layerRoot && element.parentNode !== layerRoot) {
+      element.dataset.layer = uinode.layer;
+      layerRoot.appendChild(element);
+    }
+    return;
+  }
+  let next = element.nextSibling;
+  while (next !== anchor && next?.dataset?.removing) next = next.nextSibling;
+  if (element.parentNode !== parent || next !== anchor) {
+    parent.insertBefore(element, anchor);
+  }
+}
+
+// The onUpdate hooks of elements in a part of the page still being built, run
+// once it is in the page.
+const waitingHooks = [];
+
 /**
- * Traverse and render the component tree
- * @param {HTMLElement} parent - The parent element html element
- * @param {HTMLElement} tree_node - The current tree node  *UINode
- * @param {Object} layout - The layout information
+ * Creates, updates and places the elements for the children of a node. What
+ * the render left alone is passed over: a node is only looked at when it, or
+ * something under it, changed, and its place only when its parent's children
+ * did.
+ * @param {HTMLElement} parent - The element of the node
+ * @param {number} parentUINode - The node, a *UINode
+ * @param {boolean} fresh - Whether `parent` was just created
+ * @param {boolean} detached - Whether `parent` is not in the page yet
  */
-export function traverseUINodes(parent, parentUINode) {
+export function traverseUINodes(parent, parentUINode, fresh = false, detached = false) {
   if (!parent) return;
 
-  const uinodes = [];
-
-  // Collect children by walking the linked list - O(n)
+  const checkPlaces = fresh || state.initial_render || childrenChanged(parentUINode);
+  const pointers = [];
   let childPtr = wasmInstance.getUINodeFirstChild(parentUINode);
-
   while (childPtr) {
-    const uiNode = readUINode(childPtr);
-    uinodes.push([uiNode, childPtr]);
+    pointers.push(childPtr);
     childPtr = wasmInstance.getUINodeNextSibling(childPtr);
   }
 
-  for (let i = uinodes.length - 1; i >= 0; i--) {
-    const uinode = uinodes[i][0];
-    const child_ptr = uinodes[i][1];
-    activeNodeIds.add(uinode.id);
-    let element = null;
+  // Last to first, so the sibling after an element is in place before it.
+  // `placed` is the last one that has an element in `parent`.
+  let placed = null;
+  for (let i = pointers.length - 1; i >= 0; i--) {
+    const pointer = pointers[i];
+    const changed = nodeChanged(pointer);
+    if (!changed && !checkPlaces) continue;
 
-    if (uinode.isDirty) {
-      element = document.getElementById(uinode.id);
+    const uinode = readUINode(pointer);
+    // A generated id says where the element is, so a parent made just now has
+    // no child by it yet. One the app chose may be moving here.
+    let element =
+      detached && uinode.id.endsWith("-gk") ? null : document.getElementById(uinode.id);
 
+    if (!uinode.isDirty) {
+      if (!element) continue;
+      if (checkPlaces) keepInPlace(element, parent, placed, uinode);
+      if (changed) traverseUINodes(element, pointer);
+    } else {
       // The hooks changed: a new onMount to run, or the old one is gone (0).
       if (uinode.hooksChanged && uinode.onCallbacks[0] > 0) {
         debug("Hooks Change", uinode.id, uinode.hooksChanged);
         invokedHooks.set(uinode.onCallbacks[0], true);
       }
 
-      if (element && state.initial_render) {
-        // A prerendered element. It is built again exactly as without
+      const anchor = checkPlaces ? placed : getValidAnchor(parent, pointers, i + 1);
+
+      if (element && !state.initial_render) {
+        updateElement(element, uinode);
+        if (domNodeRegistry.has(uinode.id)) register(element, uinode);
+        // Its children are found in the page, so before it may leave it.
+        traverseUINodes(element, pointer);
+        keepInPlace(element, parent, anchor, uinode);
+      } else {
+        // A prerendered element is built again exactly as without
         // prerendering, so it gets everything the runtime sets on creation
         // (input types, labels, roles), and takes the prerendered one's
         // place; its prerendered children move across and are taken over
         // the same way below. All of it happens before the next paint.
         const prerendered = element;
         element = createElementByType(uinode);
-        if (!element) continue;
+        if (!element) continue; // A `Null()` placeholder
         setupElement(element, uinode);
-        adoptPrerendered(prerendered, element);
-
-        // Append to parent
-        const anchor = getValidAnchor(parent, uinodes, i + 1);
-        placeElement(element, parent, anchor, uinode);
-
-        traverseUINodes(element, child_ptr);
-
-        if (uinode.onCallbacks[0] > 0) {
-          invokedHooks.set(uinode.onCallbacks[0], true);
-        }
-
-        invokeCallback(uinode.onCallbacks[1]);
-      } else if (!element || state.initial_render) {
-        // Create new element
-        element = createElementByType(uinode);
-        // t6 += performance.now() - s;
-
-        if (!element) continue; // Skip if element creation failed
-
-        // Set up the element
-        setupElement(element, uinode);
-        // t5 += performance.now() - s;
-
-        // Append to parent
-        const anchor = getValidAnchor(parent, uinodes, i + 1);
-        placeElement(element, parent, anchor, uinode);
-
-        traverseUINodes(element, child_ptr);
-
-        if (uinode.onCallbacks[0] > 0) {
-          invokedHooks.set(uinode.onCallbacks[0], true);
-        }
-
-        invokeCallback(uinode.onCallbacks[1]);
-      } else {
-        // Update existing element
-        updateElement(element, uinode);
-        const node_info = domNodeRegistry.get(uinode.id);
-        if (node_info !== undefined) {
-          domNodeRegistry.set(uinode.id, {
-            elementType: uinode.elemType,
-            node_ptr: uinode.offset,
-            domNode: element,
-            exitAnimationId: uinode.exitAnimationId,
-            destroyId:
-              uinode.hooks.destroyId > 0 ? uinode.hooks.destroyId : null,
-            hash: uinode.hash,
-            destroy_hash: uinode.onCallbacks[2],
-          });
-        }
-
-        if (uinode.layer && uinode.layer > 0) {
-          // Layered node: make sure it's in the right layer root, skip sibling logic
-          const layerRoot = getLayerRoot(uinode.layer);
-          if (layerRoot && element.parentNode !== layerRoot) {
-            element.dataset.layer = uinode.layer;
-            layerRoot.appendChild(element);
-          }
+        if (prerendered) {
+          adoptPrerendered(prerendered, element);
+          placeElement(element, parent, anchor, uinode);
+          traverseUINodes(element, pointer, true);
         } else {
-          // Normal node: reposition within parent if needed
-          const anchor = getValidAnchor(parent, uinodes, i + 1);
-
-          let actualNextSibling = element.nextSibling;
-          while (actualNextSibling?.dataset?.removing) {
-            actualNextSibling = actualNextSibling.nextSibling;
-          }
-
-          if (element.parentNode !== parent || actualNextSibling !== anchor) {
-            parent.insertBefore(element, anchor);
-          }
+          // Built whole before it goes into the page, which then takes in
+          // one element rather than every one in it.
+          traverseUINodes(element, pointer, true, true);
+          placeElement(element, parent, anchor, uinode);
         }
-
-        // Process children
-        traverseUINodes(element, child_ptr);
-
-        invokeCallback(uinode.onCallbacks[1]);
-      }
-    } else {
-      const node_info = domNodeRegistry.get(uinode.id);
-      if (node_info !== undefined) {
-        node_info.node_ptr = uinode.offset;
-        node_info.destroy_hash = uinode.onCallbacks[2];
-        domNodeRegistry.set(uinode.id, node_info);
+        if (uinode.onCallbacks[0] > 0) {
+          invokedHooks.set(uinode.onCallbacks[0], true);
+        }
       }
 
-      // Element is not dirty, just process its children
-      const element = document.getElementById(uinode.id);
-      traverseUINodes(element, child_ptr);
+      if (uinode.onCallbacks[1] !== 0) waitingHooks.push(uinode.onCallbacks[1]);
+      if (!detached) {
+        for (const hook of waitingHooks.splice(0)) invokeCallback(hook);
+      }
     }
-  }
-}
 
-// Every render builds new UINodes in a fresh frame arena, and the arena two
-// renders back is reused. A render with nothing dirty skips traverseUINodes,
-// so walk the tree anyway and point each registry entry at its current node;
-// otherwise an event (a mouseover on load, say) hands wasm a freed node.
-export function refreshNodePointers(parentUINode) {
-  let childPtr = wasmInstance.getUINodeFirstChild(parentUINode);
-  while (childPtr) {
-    const uinode = readUINode(childPtr);
-    const node_info = domNodeRegistry.get(uinode.id);
-    if (node_info !== undefined) {
-      node_info.node_ptr = uinode.offset;
-      node_info.destroy_hash = uinode.onCallbacks[2];
-    }
-    refreshNodePointers(childPtr);
-    childPtr = wasmInstance.getUINodeNextSibling(childPtr);
+    if (element.parentNode === parent) placed = element;
   }
 }
 

@@ -10,9 +10,32 @@ const hashKey = utils.hashKey;
 const StringTable = @import("../string_table.zig").StringTable;
 const Packer = @import("../packer.zig");
 
+var default_layouts: [4]Configuration.Default(types.PackedLayout) = @splat(.{});
+
+/// Where the layout of a node that sets none is remembered; null if it sets
+/// one. It still depends on the parent's direction and on whether it is a box.
+fn defaultLayout(ui_node: *const UINode, style: *const types.ResolvedStyle) ?*Configuration.Default(types.PackedLayout) {
+    if (style.flex_type != null or style.layout != null or style.placement != null or style.size != null or
+        style.child_gap != null or style.spacing != null or style.direction != null or style.flex_wrap != null or
+        style.shrink != null or style.max_lines != null or style.scroll != null or style.aspect_ratio != null) return null;
+    var index: usize = if (ui_node.type == .FlexBox or ui_node.type == .Intersection) 1 else 0;
+    if (ui_node.parent) |parent| {
+        if (parent.column_count != null) return null;
+        if (parent.direction == .column) index += 2;
+    }
+    return &default_layouts[index];
+}
+
 /// Packs a node's layout style and returns its hash.
-pub fn configureLayouts(ui_node: *UINode, style: *const Vapor.Style) u32 {
+pub fn configureLayouts(ui_node: *UINode, style: *const types.ResolvedStyle) u32 {
     var hash_l: u32 = 0;
+
+    const default = defaultLayout(ui_node, style);
+    if (default) |stored| if (stored.get()) |ptr| {
+        ui_node.packed_field_ptrs.?.layout_ptr = ptr;
+        return stored.hash;
+    };
+    Configuration.packed_layout = .{};
 
     if (ui_node.parent) |parent| {
         if (parent.direction == .column) {
@@ -67,6 +90,7 @@ pub fn configureLayouts(ui_node: *UINode, style: *const Vapor.Style) u32 {
         &Packer.layouts_pool,
     )) |ptr| {
         ui_node.packed_field_ptrs.?.layout_ptr = ptr;
+        if (default) |stored| stored.set(hash_l, ptr);
     } else |err| {
         Vapor.report.err("style: could not cache, node renders without this group: {any}", .{err});
     }
@@ -74,10 +98,11 @@ pub fn configureLayouts(ui_node: *UINode, style: *const Vapor.Style) u32 {
 }
 
 /// Packs a node's responsive overrides and returns their hash.
-pub fn configureResponsive(ui_node: *UINode, style: *const Vapor.Style) u32 {
+pub fn configureResponsive(ui_node: *UINode, style: *const types.ResolvedStyle) u32 {
     var hash_r: u32 = 0;
 
     const responsive = style.responsive orelse return hash_r;
+    Configuration.packed_responsive = .{};
     const r = &Configuration.packed_responsive;
     // A Stack's column direction is in its style.
     const direction = style.direction orelse ui_node.direction;
@@ -168,7 +193,7 @@ fn packResponsive(
         r.has_margin[i] = true;
     }
 
-    if (s.visual) |v| {
+    if (s.visual) |*v| {
         if (ui_node.type == .Button or ui_node.type == .ButtonCycle or ui_node.type == .CtxButton) {
             if (!visual.has_border_thickness) {
                 visual.has_border_thickness = true;
@@ -176,14 +201,22 @@ fn packResponsive(
                 visual.background = .{ .color = .{ .a = 0, .r = 0, .g = 0, .b = 0 }, .has_color = true };
             }
         }
-        Configuration.checkVisual(&v, visual);
+        Configuration.checkVisual(v, visual);
         r.flags_visual[i] = true;
     }
 }
 
+var default_position: Configuration.Default(types.PackedPosition) = .{};
+
 /// Packs a node's position and anchor style and returns its hash.
-pub fn configurePositions(ui_node: *UINode, style: *const Vapor.Style) u32 {
+pub fn configurePositions(ui_node: *UINode, style: *const types.ResolvedStyle) u32 {
     var hash_p: u32 = 0;
+    const is_default = style.anchor == null and style.position == null;
+    if (is_default) if (default_position.get()) |ptr| {
+        ui_node.packed_field_ptrs.?.position_ptr = ptr;
+        return default_position.hash;
+    };
+    Configuration.packed_position = .{};
     if (style.anchor) |anchor| {
         if (ui_node.type == .Anchor) {
             Configuration.packed_position.position_anchor_handle = Vapor.string_table.intern(anchor) catch StringTable.null_handle;
@@ -214,15 +247,24 @@ pub fn configurePositions(ui_node: *UINode, style: *const Vapor.Style) u32 {
         &Packer.positions_pool,
     )) |ptr| {
         ui_node.packed_field_ptrs.?.position_ptr = ptr;
+        if (is_default) default_position.set(hash_p, ptr);
     } else |err| {
         Vapor.report.err("style: could not cache, node renders without this group: {any}", .{err});
     }
     return hash_p;
 }
 
+var default_margins_paddings: Configuration.Default(types.PackedMarginsPaddings) = .{};
+
 /// Packs a node's padding and margin and returns their hash.
-pub fn configureMarginsPaddings(ui_node: *UINode, style: *const Vapor.Style) u32 {
+pub fn configureMarginsPaddings(ui_node: *UINode, style: *const types.ResolvedStyle) u32 {
     var hash_mp: u32 = 0;
+    const is_default = style.padding == null and style.margin == null;
+    if (is_default) if (default_margins_paddings.get()) |ptr| {
+        ui_node.packed_field_ptrs.?.margins_paddings_ptr = ptr;
+        return default_margins_paddings.hash;
+    };
+    Configuration.packed_margins_paddings = .{};
     // ** Packed Margins and Padding **
     if (style.padding) |padding| Configuration.packed_margins_paddings.padding = padding;
     if (style.margin) |margin| Configuration.packed_margins_paddings.margin = margin;
@@ -237,6 +279,7 @@ pub fn configureMarginsPaddings(ui_node: *UINode, style: *const Vapor.Style) u32
         &Packer.margins_paddings_pool,
     )) |ptr| {
         ui_node.packed_field_ptrs.?.margins_paddings_ptr = ptr;
+        if (is_default) default_margins_paddings.set(hash_mp, ptr);
     } else |err| {
         Vapor.report.err("style: could not cache, node renders without this group: {any}", .{err});
     }

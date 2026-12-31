@@ -204,8 +204,7 @@ pub fn Button(cb: anytype, args: anytype) Self {
         @panic("vapor: Error could not create closure");
     };
 
-    const callback_id = hashKey(ui_node.uuid);
-    Vapor.button_callbacks.put(callback_id, erased) catch |err| {
+    Vapor.button_callbacks.put(ui_node.key, erased) catch |err| {
         Vapor.report.err("Registry error {any}", .{err});
         @panic("vapor: Registry error");
     };

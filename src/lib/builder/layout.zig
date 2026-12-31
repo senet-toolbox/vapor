@@ -198,17 +198,13 @@ pub fn margin(self: *const Self, value: types.Margin) Self {
 
 pub fn responsive(self: *const Self, platform: types.Platform, responsive_style: types.ResponsiveStyle) Self {
     var new_self = self.*;
-    var responsive_val = self._responsive orelse blk: {
-        break :blk types.Responsive{};
-    };
-    const slot = responsiveSlot(&responsive_val, platform);
+    const slot = responsiveSlot(new_self.editResponsive(), platform);
     var style = responsive_style;
     // Keeps a display `.hideOn`/`.showOn` set, whichever is called first.
     if (style.flex_type == null) {
         if (slot.*) |previous| style.flex_type = previous.flex_type;
     }
     slot.* = style;
-    new_self._responsive = responsive_val;
     return new_self;
 }
 
@@ -222,12 +218,10 @@ fn responsiveSlot(r: *types.Responsive, platform: types.Platform) *?types.Respon
 
 fn displayOn(self: *const Self, platform: types.Platform, flex_type: types.FlexType) Self {
     var n = self.*;
-    var r = n._responsive orelse types.Responsive{};
-    const slot = responsiveSlot(&r, platform);
+    const slot = responsiveSlot(n.editResponsive(), platform);
     var style = slot.* orelse types.ResponsiveStyle{};
     style.flex_type = flex_type;
     slot.* = style;
-    n._responsive = r;
     return n;
 }
 

@@ -26,10 +26,11 @@ pub fn child(self: *const Self, item: anytype) void {
         }
     }
 
-    var mutable_style = Components.mergeStyles(self.getStyleMergeParams(true, false));
+    const resolved = self.resolveStyle(true, false);
 
-    const elem_decl = self.makeElemDecl(null, &mutable_style, inline_style);
+    const elem_decl = self.makeElemDecl(null, &resolved, inline_style);
     Vapor.LifeCycle.configure(elem_decl);
+    self.putBoxes();
     Vapor.LifeCycle.close({});
     closeCollapse(self);
 }
@@ -44,9 +45,10 @@ pub fn items(self: *const Self, nodes: anytype) void {
         }
     }
 
-    var mutable_style = Components.mergeStyles(self.getStyleMergeParams(true, false));
-    const elem_decl = self.makeElemDecl(null, &mutable_style, inline_style);
+    const resolved = self.resolveStyle(true, false);
+    const elem_decl = self.makeElemDecl(null, &resolved, inline_style);
     Vapor.LifeCycle.configure(elem_decl);
+    self.putBoxes();
     Vapor.LifeCycle.close({});
     closeCollapse(self);
 }
@@ -56,7 +58,7 @@ pub fn children(self: *const Self, _: void) void {
         Vapor.LifeCycle.close({});
         return closeCollapse(self);
     }
-    var mutable_style = Components.mergeStyles(self.getStyleMergeParams(true, false));
+    const resolved = self.resolveStyle(true, false);
 
     var inline_style = self._inlineStyle;
     if (self._element) |el| blk: {
@@ -64,8 +66,9 @@ pub fn children(self: *const Self, _: void) void {
             inline_style = el.coalesceAttributesAndInline(inline_style) catch break :blk;
         }
     }
-    const elem_decl = self.makeElemDecl(null, &mutable_style, inline_style);
+    const elem_decl = self.makeElemDecl(null, &resolved, inline_style);
     Vapor.LifeCycle.configure(elem_decl);
+    self.putBoxes();
     Vapor.LifeCycle.close({});
     closeCollapse(self);
 }
@@ -153,7 +156,7 @@ pub fn close(self: *const Self) void {
         Vapor.LifeCycle.close({});
         return closeCollapse(self);
     }
-    var mutable_style = Components.mergeStyles(self.getStyleMergeParams(true, false));
+    const resolved = self.resolveStyle(true, false);
 
     var inline_style = self._inlineStyle;
     if (self._element) |el| blk: {
@@ -161,8 +164,9 @@ pub fn close(self: *const Self) void {
             inline_style = el.coalesceAttributesAndInline(inline_style) catch break :blk;
         }
     }
-    const elem_decl = self.makeElemDecl(null, &mutable_style, inline_style);
+    const elem_decl = self.makeElemDecl(null, &resolved, inline_style);
     Vapor.LifeCycle.configure(elem_decl);
+    self.putBoxes();
     Vapor.LifeCycle.close({});
     closeCollapse(self);
 }
@@ -173,7 +177,7 @@ pub fn end(self: *const Self) void {
         if (ui_node.can_have_children) LifeCycle.close({});
         return closeCollapse(self);
     }
-    var mutable_style = Components.mergeStyles(self.getStyleMergeParams(false, true));
+    const resolved = self.resolveStyle(false, true);
     var text: ?[]const u8 = self._text;
     if (self._elem_type == .Text and self._persisted_text) text = Components.persistText(self._ui_node, self._text);
 
@@ -184,8 +188,9 @@ pub fn end(self: *const Self) void {
         }
     }
 
-    const elem_decl = self.makeElemDecl(text, &mutable_style, inline_style);
+    const elem_decl = self.makeElemDecl(text, &resolved, inline_style);
     _ = Vapor.current_ctx.configureByNode(self._ui_node, elem_decl);
+    self.putBoxes();
     if (ui_node.can_have_children) LifeCycle.close({});
     closeCollapse(self);
 }

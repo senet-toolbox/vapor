@@ -6,6 +6,32 @@ version and are listed with a migration note.
 
 ## [Unreleased]
 
+### Changed
+
+- Rendering is several times faster on large pages. On a board of 2,000 rows
+  (20,000 elements), moving or deleting one takes about 15 ms instead of 90, and
+  adding 1,000 rows 66-70 ms instead of 117-139:
+  - Setting something on an element no longer copies all of its styles, about
+    8 KB each time.
+  - Elements that set no style share one, worked out once a render.
+  - The runtime passes over the parts of the page a render left alone, and builds
+    new parts before putting them in the page.
+- A click, a typed character or a form's submit is shown as soon as its handlers
+  are done, instead of in the next frame.
+- Generated ids look different (`Text_4fGk2Lm9x_Q-gk`), and say the element's key.
+
+### Fixed
+
+- Two elements whose ids had the same 32-bit hash were taken for one, so one of
+  them was missing from the page, or a button ran the other's callback. A page of
+  a few thousand rows could have such a pair. Elements now have 64-bit keys.
+- An element that came back while its exit animation ran lost its callbacks when
+  the animation ended.
+- An element with its own label and an `.attribute` lost the label.
+- Swapping the values of two `.attribute`s did not update the element.
+- Setting focus, a style or a dialog from a callback could reach another element
+  if two renders ran before the next frame.
+
 ## [4.4.0] — 2026-12-31
 
 ### Added

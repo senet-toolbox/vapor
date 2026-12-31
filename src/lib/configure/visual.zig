@@ -86,6 +86,7 @@ fn createPackedLayer(layer: types.BackgroundLayer, current_hash_v: *u32) types.P
 fn configureLayers(visual: *const Vapor.Types.Visual, current_hash_v: u32) u32 {
     var hash_v: u32 = current_hash_v;
     var packed_layers: []types.PackedLayer = undefined;
+    Configuration.packed_layer = .{ .Grid = .{} };
     if (visual.layer) |layer| {
         packed_layers = Vapor.arena(.frame).alloc(types.PackedLayer, 1) catch |err| {
             Vapor.report.err("layers: could not allocate, background layer skipped: {any}", .{err});
@@ -113,9 +114,30 @@ fn configureLayers(visual: *const Vapor.Types.Visual, current_hash_v: u32) u32 {
     return hash_v;
 }
 
+/// The visual style of a button, a link and any other element that sets none.
+var default_visuals: [3]Configuration.Default(types.PackedVisual) = @splat(.{});
+
 /// Packs a node's visual style and returns its hash.
-pub fn configureVisual(ui_node: *UINode, style: *const Vapor.Style) u32 {
+pub fn configureVisual(ui_node: *UINode, style: *const types.ResolvedStyle) u32 {
     var hash_v: u32 = 0;
+    const default: ?*Configuration.Default(types.PackedVisual) =
+        if (style.visual == null and style.list_style == null and style.font_family == null and style.transition == null)
+            &default_visuals[
+                switch (ui_node.type) {
+                    .Button, .ButtonCycle, .CtxButton => 1,
+                    .Link, .RedirectLink => 2,
+                    else => 0,
+                }
+            ]
+        else
+            null;
+    if (default) |stored| if (stored.get()) |ptr| {
+        ui_node.packed_field_ptrs.?.visual_ptr = ptr;
+        return stored.hash;
+    };
+    Configuration.packed_visual = .{};
+    Configuration.packed_transition = .{};
+
     if (ui_node.type == .Button or ui_node.type == .ButtonCycle or ui_node.type == .CtxButton) {
         if (!Configuration.packed_visual.has_border_thickness) {
             Configuration.packed_visual.has_border_thickness = true;
@@ -130,7 +152,7 @@ pub fn configureVisual(ui_node: *UINode, style: *const Vapor.Style) u32 {
     }
 
     if (style.visual) |visual| {
-        checkVisual(&visual, &Configuration.packed_visual);
+        checkVisual(visual, &Configuration.packed_visual);
         // Inherited color must run after checkVisual as top not use it in the checkVisual for the actual node, it is meant for only the hover effect
         if (visual.background) |background| {
             Configuration.inherited_color = background;
@@ -177,7 +199,7 @@ pub fn configureVisual(ui_node: *UINode, style: *const Vapor.Style) u32 {
     }
 
     if (style.visual) |visual| {
-        hash_v = configureLayers(&visual, hash_v);
+        hash_v = configureLayers(visual, hash_v);
     }
 
     if (style.transition) |transition| {
@@ -194,6 +216,7 @@ pub fn configureVisual(ui_node: *UINode, style: *const Vapor.Style) u32 {
         &Packer.visuals_pool,
     )) |ptr| {
         ui_node.packed_field_ptrs.?.visual_ptr = ptr;
+        if (default) |stored| stored.set(hash_v, ptr);
     } else |err| {
         Vapor.report.err("style: could not cache, node renders without this group: {any}", .{err});
     }

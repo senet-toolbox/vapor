@@ -3,6 +3,26 @@
 
 const std = @import("std");
 
+/// The context for maps whose keys are hashes already. `AutoHashMap` hashes
+/// them again with Wyhash, whose 128-bit multiplications wasm has no
+/// instruction for, and a render does several lookups for every element.
+pub fn HashedKeyContext(comptime K: type) type {
+    return struct {
+        pub fn hash(_: @This(), key: K) u64 {
+            const mixed = @as(u64, key) *% 0x9E3779B97F4A7C15;
+            return mixed ^ (mixed >> 32);
+        }
+        pub fn eql(_: @This(), a: K, b: K) bool {
+            return a == b;
+        }
+    };
+}
+
+/// An `AutoHashMap` for keys that are hashes already.
+pub fn HashedKeyMap(comptime K: type, comptime V: type) type {
+    return std.HashMap(K, V, HashedKeyContext(K), std.hash_map.default_max_load_percentage);
+}
+
 // Wrapper that pairs an unmanaged MemoryPool with its allocator
 /// A `std.heap.MemoryPool` that keeps its allocator.
 pub fn ManagedMemoryPool(comptime T: type) type {
@@ -37,10 +57,12 @@ pub fn ManagedMemoryPool(comptime T: type) type {
 }
 
 // Wrapper that pairs an unmanaged AutoHashMap with its allocator
-/// A `std.AutoHashMapUnmanaged` that keeps its allocator.
+/// An unmanaged hash map, for keys that are hashes already, that keeps its allocator.
 pub fn ManagedAutoHashMap(comptime K: type, comptime V: type) type {
     return struct {
-        map: std.AutoHashMapUnmanaged(K, V) = .empty,
+        const Map = std.HashMapUnmanaged(K, V, HashedKeyContext(K), std.hash_map.default_max_load_percentage);
+
+        map: Map = .empty,
         allocator: std.mem.Allocator,
 
         const Self = @This();
@@ -76,7 +98,7 @@ pub fn ManagedAutoHashMap(comptime K: type, comptime V: type) type {
         }
 
         /// Removes `key` and returns its entry, if present.
-        pub fn fetchRemove(self: *Self, key: K) ?std.AutoHashMapUnmanaged(K, V).KV {
+        pub fn fetchRemove(self: *Self, key: K) ?Map.KV {
             return self.map.fetchRemove(key);
         }
 
@@ -90,7 +112,7 @@ pub fn ManagedAutoHashMap(comptime K: type, comptime V: type) type {
             return self.map.count();
         }
         /// Iterates over the entries.
-        pub fn iterator(self: *Self) std.AutoHashMapUnmanaged(K, V).Iterator {
+        pub fn iterator(self: *Self) Map.Iterator {
             return self.map.iterator();
         }
         /// Removes every entry, keeping the memory.

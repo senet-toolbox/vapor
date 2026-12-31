@@ -296,7 +296,7 @@ pub fn ref(self: *const Self, element: *Element) Self {
     n._element = element;
     // Without the registry entry the element simply is not addressable
     // from JS; the node still renders.
-    Vapor.element_registry.put(hashKey(ui_node.uuid), element) catch |err| {
+    Vapor.element_registry.put(ui_node.key, element) catch |err| {
         Vapor.report.err("ref: could not register element: {any}", .{err});
     };
     return n;

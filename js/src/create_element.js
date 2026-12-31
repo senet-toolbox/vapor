@@ -143,6 +143,7 @@ export function attachElementListeners(element, renderCmd) {
 // The accessibility attributes each element was last given, so ones a later
 // render leaves out (aria-disabled once it is false, say) can be removed.
 const appliedA11y = new WeakMap();
+const attributePattern = /(\S+)="([^"]*)"/g;
 
 /** Undoes the escaping vapor gives attribute values. */
 function unescapeAttribute(value) {
@@ -154,13 +155,14 @@ function unescapeAttribute(value) {
     .replaceAll("&amp;", "&");
 }
 
-export function applyAccessibility(element, offset, hasAccessibility = true) {
-  // A prerendered element carries attributes the runtime never recorded;
-  // its role and aria-* attributes came from accessibility all the same.
-  const previous =
-    appliedA11y.get(element) ??
-    element.getAttributeNames().filter((n) => n === "role" || n.startsWith("aria-"));
-  const current = new Set();
+export function applyAccessibility(element, offset, hasAccessibility = true, fresh = false) {
+  // An element the runtime didn't give any may still carry some it never
+  // recorded: its role and aria-* attributes came from accessibility too.
+  const previous = fresh
+    ? []
+    : appliedA11y.get(element) ??
+      element.getAttributeNames().filter((n) => n === "role" || n.startsWith("aria-"));
+  const current = [];
 
   const ptr = hasAccessibility ? wasmInstance.getAccessibilityAttributes(offset) : 0;
   const len = ptr === 0 ? 0 : wasmInstance.getAccessibilityAttributesLen();
@@ -168,22 +170,19 @@ export function applyAccessibility(element, offset, hasAccessibility = true) {
     const attrString = readWasmString(ptr, len);
     // The string looks like: ' role="dialog" aria-label="Say &quot;hi&quot;"';
     // values are escaped as in HTML, so a quote can't end one early.
-    const attrRegex = /(\S+)="([^"]*)"/g;
+    attributePattern.lastIndex = 0;
     let match;
-    while ((match = attrRegex.exec(attrString)) !== null) {
-      const [, name, value] = match;
-      element.setAttribute(name, unescapeAttribute(value));
-      current.add(name);
+    while ((match = attributePattern.exec(attrString)) !== null) {
+      element.setAttribute(match[1], unescapeAttribute(match[2]));
+      current.push(match[1]);
     }
   }
 
-  if (previous) {
-    for (const name of previous) {
-      if (!current.has(name)) element.removeAttribute(name);
-    }
+  for (const name of previous) {
+    if (!current.includes(name)) element.removeAttribute(name);
   }
-  if (current.size > 0) appliedA11y.set(element, current);
-  else appliedA11y.delete(element);
+  if (current.length > 0) appliedA11y.set(element, current);
+  else if (!fresh) appliedA11y.delete(element);
 }
 
 /**
@@ -595,7 +594,7 @@ export function createElementByType(uinode) {
 
     // After creating the element, apply accessibility
     if (uinode.accessibility) {
-      applyAccessibility(element, uinode.offset);
+      applyAccessibility(element, uinode.offset, true, true);
     }
   }
   return element;

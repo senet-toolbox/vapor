@@ -18,6 +18,7 @@ const utils = @import("utils.zig");
 const hashKey = utils.hashKey;
 const Kit = @import("kit/kit.zig");
 const Packer = @import("packer.zig");
+const KeyGenerator = @import("key.zig").KeyGenerator;
 
 const API = struct {
     /// Runtime export: The command subtree of the `index`-th child.
@@ -106,7 +107,7 @@ const API = struct {
     pub fn inputCallback(id_ptr: [*:0]u8) callconv(.c) void {
         const id = std.mem.span(id_ptr);
         defer Vapor.allocator_global.free(id);
-        const element = Vapor.element_registry.get(hashKey(id)) orelse return;
+        const element = Vapor.element_registry.get(KeyGenerator.keyOf(id)) orelse return;
         const text = element.getInputValue() orelse return;
         element.text = text;
     }
@@ -115,7 +116,7 @@ const API = struct {
     pub fn getElementPtr(id_ptr: [*:0]u8) callconv(.c) ?*Vapor.Element {
         const id = std.mem.span(id_ptr);
         defer Vapor.allocator_global.free(id);
-        const element = Vapor.element_registry.get(hashKey(id)) orelse return null;
+        const element = Vapor.element_registry.get(KeyGenerator.keyOf(id)) orelse return null;
         return element;
     }
 

@@ -84,7 +84,7 @@ pub fn resized(callback: u32, entry: Vapor.Kit.ResizeEntry) void {
 
 /// The value given to `node` with `.attribute(name, value)`.
 pub fn attributeOf(node: *const UINode, name: []const u8) ?[]const u8 {
-    const attributes = Accessibility.attribute_map.get(Vapor.hashKey(node.uuid)) orelse return null;
+    const attributes = node.attributes orelse return null;
     // The last one set wins.
     var i = attributes.len;
     while (i > 0) {
@@ -250,7 +250,7 @@ pub fn dispatch(node: *UINode, event_type: types.EventType, data: Event.NativeDa
         if (handler.event_type != event_type) continue;
         Event.native_data = data;
         defer Event.native_data = .{};
-        var event: Event = .{ .id = Vapor.hashKey(node.uuid) +% @backingInt(event_type), .type = event_type };
+        var event: Event = .{ .id = @as(u32, @truncate(node.key)) +% @backingInt(event_type), .type = event_type };
         handler.call(&event);
         if (Vapor.mode == .atomic and node.cycle and event_type != .pointermove and event_type != .scroll) Vapor.cycle();
         return true;
@@ -265,7 +265,7 @@ pub fn click(node: *UINode, data: Event.NativeData) bool {
     var handled = false;
     var target: ?*UINode = node;
     while (target) |current| : (target = current.parent) {
-        if (Vapor.button_callbacks.get(current.hash)) |callback| {
+        if (Vapor.button_callbacks.get(current.key)) |callback| {
             callback.call();
             if (Vapor.mode == .atomic) Vapor.cycle();
             handled = true;

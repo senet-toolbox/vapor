@@ -21,7 +21,6 @@ import {
 import {
   COMPONENT_TYPES,
   traverseUINodes,
-  refreshNodePointers,
   animateExit,
   resetTimers,
   runLeftPageDestroyHooks,
@@ -29,12 +28,11 @@ import {
 import { state, beginTraversal } from "./state.js";
 import { styleRuleCache } from "./styling.js";
 import { recordEvent, reportCrash } from "./reporter.js";
-import { readRenderCommand, readUINode, readWasmString } from "./memory_reader.js";
+import { readRenderCommand, readWasmString } from "./memory_reader.js";
 export { checkMemoryGrowth } from "./memory_stats.js";
-export { readRenderCommand, readUINode, readWasmString } from "./memory_reader.js";
+export { readRenderCommand, childrenChanged, nodeChanged, readNodeId, readUINode, readWasmString } from "./memory_reader.js";
 
 export let wasmInstance;
-export let activeNodeIds = new Set();
 export let rootNodeId = "root";
 export let layoutInfo;
 export let uiNodeLayoutInfo;
@@ -354,6 +352,16 @@ function setupLayoutInfo() {
       uiNodeLayoutInfoPtr + 68,
       4,
     ).getUint32(0, true),
+    subtreeDirtyOffset: new DataView(
+      wasmInstance.memory.buffer,
+      uiNodeLayoutInfoPtr + 72,
+      4,
+    ).getUint32(0, true),
+    childrenChangedOffset: new DataView(
+      wasmInstance.memory.buffer,
+      uiNodeLayoutInfoPtr + 76,
+      4,
+    ).getUint32(0, true),
   };
 }
 
@@ -443,7 +451,7 @@ function setupWasiInstance() {
     const type = nodeInfo.elementType;
 
     if ("mouseover" === event.type || "mouseout" === event.type) {
-      wasmInstance.dispatchNodeEvent(nodeInfo.node_ptr, EventType[event.type]);
+      wasmInstance.dispatchNodeEvent(nodeInfo.hash, nodeInfo.hashHigh, EventType[event.type]);
     }
 
     // --- BUTTON LOGIC ---
@@ -455,7 +463,7 @@ function setupWasiInstance() {
         event.preventDefault();
         event.stopPropagation();
         try {
-          wasmInstance.invokeErasedCallback(nodeInfo.hash);
+          wasmInstance.clickButton(nodeInfo.hash, nodeInfo.hashHigh);
         } catch (e) {
           handleWasmError(e, targetElement.id);
         }
@@ -472,16 +480,16 @@ function setupWasiInstance() {
         const callback_id = nodeInfo.hash + EventType["focus"];
         eventStorage[callback_id] = event;
 
-        wasmInstance.dispatchNodeEvent(nodeInfo.node_ptr, EventType["focus"]);
+        wasmInstance.dispatchNodeEvent(nodeInfo.hash, nodeInfo.hashHigh, EventType["focus"]);
       }
       if (event.type === "focusout") {
         const callback_id = nodeInfo.hash + EventType["blur"];
         eventStorage[callback_id] = event;
 
-        wasmInstance.dispatchNodeEvent(nodeInfo.node_ptr, EventType["blur"]);
+        wasmInstance.dispatchNodeEvent(nodeInfo.hash, nodeInfo.hashHigh, EventType["blur"]);
       }
       if (event.type === "input") {
-        wasmInstance.dispatchNodeEvent(nodeInfo.node_ptr, EventType["input"]);
+        wasmInstance.dispatchNodeEvent(nodeInfo.hash, nodeInfo.hashHigh, EventType["input"]);
       }
       return;
     }
@@ -491,13 +499,13 @@ function setupWasiInstance() {
         const callback_id = nodeInfo.hash + EventType["submit"];
         eventStorage[callback_id] = event;
 
-        wasmInstance.dispatchNodeEvent(nodeInfo.node_ptr, EventType["submit"]);
+        wasmInstance.dispatchNodeEvent(nodeInfo.hash, nodeInfo.hashHigh, EventType["submit"]);
       }
       return;
     }
 
     if ("keydown" === event.type || "keyup" === event.type) {
-      wasmInstance.dispatchNodeEvent(nodeInfo.node_ptr, EventType[event.type]);
+      wasmInstance.dispatchNodeEvent(nodeInfo.hash, nodeInfo.hashHigh, EventType[event.type]);
     }
   }
 
@@ -562,7 +570,6 @@ function setupWasiInstance() {
     injectCSS(polygons_css);
   }
 
-  activeNodeIds = new Set();
   const rootUINode = wasmInstance.getRenderUINodeRootPtr();
   beginTraversal(currentPath);
   traverseUINodes(root, rootUINode);
@@ -794,8 +801,19 @@ export function handleIntersection() {
 
 let route_ptr = null;
 
+// A change one of these made is shown as soon as its handlers are done. The
+// next frame is up to 16 ms away, and rendering in it leaves that much less
+// time to paint. Everything else (timers, scrolling, a pointer moving) can ask
+// for several renders a frame, and gets one.
+const promptEvents = new Set(["click", "dblclick", "input", "change", "submit"]);
+
 export function requestRerender() {
-  if (!state.isRenderScheduled) {
+  if (promptEvents.has(window.event?.type)) {
+    if (state.isRenderPrompt) return;
+    state.isRenderPrompt = true;
+    state.isRenderScheduled = true;
+    queueMicrotask(render);
+  } else if (!state.isRenderScheduled) {
     state.isRenderScheduled = true;
     requestAnimationFrame(render);
   }
@@ -805,6 +823,7 @@ export async function render() {
   resetTimers();
   // Reset the flag since the scheduled render is now running.
   state.isRenderScheduled = false;
+  state.isRenderPrompt = false;
 
   const globalRerender = wasmInstance.shouldRerender();
 
@@ -832,10 +851,10 @@ export async function render() {
         const len = wasmInstance.getRemovalIdLen(i);
         const id = readWasmString(ptr, len);
 
-        const elements = document.querySelectorAll(`[id="${id}"]`);
-        if (elements.length === 1) {
-          animateExit(elements[0], i).catch((e) =>
-            console.error("Error destroying node:", e, elements[0]),
+        const element = domNodeRegistry.get(id)?.domNode ?? document.getElementById(id);
+        if (element?.isConnected) {
+          animateExit(element, i).catch((e) =>
+            console.error("Error destroying node:", e, element),
           );
         }
       }
@@ -846,8 +865,7 @@ export async function render() {
         tree_node = wasmInstance.getRenderTreePtr();
         const rootUINode = wasmInstance.getRenderUINodeRootPtr();
 
-        activeNodeIds = new Set();
-
+      
         root = document.getElementById("contents");
         beginTraversal(currentPath);
         traverseUINodes(root, rootUINode);
@@ -875,7 +893,6 @@ export async function render() {
           runLayoutCallbacks();
         });
       } else {
-        refreshNodePointers(wasmInstance.getRenderUINodeRootPtr());
         // The render a hook deferred onLayout to may change nothing (a
         // chart measuring the size it already had); the callbacks still run.
         if (!state.isRenderScheduled) runLayoutCallbacks();

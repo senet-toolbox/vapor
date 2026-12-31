@@ -6,7 +6,7 @@ import {
   pureNodeRegistry,
 } from "./maps.js";
 import { elementCache } from "./env.js";
-import { activeNodeIds, readWasmString, wasmInstance } from "./runtime.js";
+import { readWasmString, wasmInstance } from "./runtime.js";
 import { dropElementListeners } from "./env/events.js";
 
 // Store intervals by route for cleanup
@@ -31,9 +31,8 @@ export async function animateExit(el, index = -1, skipAnimation = false) {
 
   // Destroy hooks run now, while the closures wasm registered for them are
   // still alive; after an exit animation, later renders may have dropped them.
-  for (const id of collectDescendantIds(el)) {
-    runDestroyHook(id);
-  }
+  let leaving = withDescendants(el);
+  for (const element of leaving) runDestroyHook(element.id);
 
   // Run exit animation on the ROOT element only
   if (!skipAnimation && index > -1) {
@@ -49,31 +48,20 @@ export async function animateExit(el, index = -1, skipAnimation = false) {
           // Timeout fallback in case animation doesn't fire
           setTimeout(resolve, 1000);
         });
+        leaving = withDescendants(el);
       }
     }
   }
 
-  // Collect ALL descendant IDs before removal
-  const idsToCleanup = collectDescendantIds(el);
-
   // Remove from DOM (children go with it)
   el.remove();
 
-  // NOW clean up registries
-  for (const id of idsToCleanup) {
-    cleanupRegistryEntry(id);
-  }
+  for (const element of leaving) cleanupRegistryEntry(element);
 }
 
-function collectDescendantIds(el) {
-  const ids = [el.id];
-  const walker = document.createTreeWalker(el, NodeFilter.SHOW_ELEMENT);
-  while (walker.nextNode()) {
-    if (walker.currentNode.id) {
-      ids.push(walker.currentNode.id);
-    }
-  }
-  return ids;
+/** `el` and the elements in it that have an id. */
+function withDescendants(el) {
+  return [el, ...el.querySelectorAll("[id]")];
 }
 
 // The hooks run for the page this render left, so an element of it that
@@ -104,85 +92,23 @@ function runDestroyHook(id) {
   }
 }
 
-function cleanupRegistryEntry(id) {
-  dropElementListeners(id);
+function cleanupRegistryEntry(element) {
+  const id = element.id;
   const entry = domNodeRegistry.get(id);
-  if (entry?.domNode) {
-    // Remove event listeners
-    const eventData = eventHandlers.get(id);
-    if (eventData) {
-      for (const [eventType, handler] of Object.entries(eventData)) {
-        entry.domNode.removeEventListener(eventType, handler);
-      }
-      eventHandlers.delete(id);
+  // An element that came back while this one's exit animation ran has the
+  // same id, and everything recorded under it is the new one's.
+  if (entry && entry.domNode !== element) return;
+  dropElementListeners(id);
+  const eventData = eventHandlers.get(id);
+  if (eventData) {
+    for (const [eventType, handler] of Object.entries(eventData)) {
+      element.removeEventListener(eventType, handler);
     }
+    eventHandlers.delete(id);
   }
 
   domNodeRegistry.delete(id);
   pureNodeRegistry.delete(id);
   loadedSections.delete(id);
   elementCache.delete(id);
-  activeNodeIds.delete(id);
-}
-
-export async function recurseDestroy(el, skipAnimation = false) {
-  if (!el) return;
-
-  el.dataset.removing = "true";
-  const domNode = domNodeRegistry.get(el.id);
-  const nodePtr = domNode?.node_ptr;
-
-  let shouldAnimate = !skipAnimation;
-
-  if (shouldAnimate && nodePtr) {
-    const exitAnimationPtr = wasmInstance.getExitAnimationStyle(nodePtr);
-
-    if (exitAnimationPtr > 0) {
-      const exitAnimationLen = wasmInstance.getAnimationLen();
-      const exitAnimationCss = readWasmString(
-        exitAnimationPtr,
-        exitAnimationLen,
-      );
-
-      if (exitAnimationCss) {
-        // DEBUG: Check if element is still in DOM
-        el.style.animation = exitAnimationCss;
-
-        // Force reflow
-        void el.offsetWidth;
-
-        // DEBUG: Check computed style
-        await new Promise((resolve) => {
-          el.addEventListener(
-            "animationend",
-            () => {
-              resolve();
-            },
-            { once: true },
-          );
-        });
-      }
-    }
-  }
-
-  // Cleanup children (skip their animations)
-  for (const child of Array.from(el.children)) {
-    await recurseDestroy(child, true);
-  }
-
-  // Cleanup registries
-  dropElementListeners(el.id);
-  domNodeRegistry.delete(el.id);
-  pureNodeRegistry.delete(el.id);
-  loadedSections.delete(el.id);
-
-  const eventData = eventHandlers.get(el.id);
-  if (eventData) {
-    for (const [eventType, handler] of Object.entries(eventData)) {
-      el.removeEventListener(eventType, handler);
-    }
-    eventHandlers.delete(el.id);
-  }
-
-  el.remove();
 }

@@ -590,44 +590,41 @@ pub const TextFieldBuilder = struct {
     pub fn end(self: *const Self) void {
         if (self._used_style) return;
         // Vapor.LifeCycle.close({});
-        var mutable_style = Style{};
-        if (self._style) |style_ptr| {
-            mutable_style = style_ptr.*;
-        }
-        if (mutable_style.position == null) mutable_style.position = self._pos;
-        if (mutable_style.visual == null) mutable_style.visual = self._visual;
-        if (mutable_style.interactive == null) mutable_style.interactive = self._interactive;
-        if (mutable_style.child_gap == null) mutable_style.child_gap = self._child_gap;
-        if (mutable_style.padding == null) mutable_style.padding = self._padding;
-        if (mutable_style.layout == null) mutable_style.layout = self._layout;
-        if (mutable_style.margin == null) mutable_style.margin = self._margin;
-        if (mutable_style.size == null) mutable_style.size = self._size;
-        if (mutable_style.transition == null) mutable_style.transition = self._transition;
-        if (mutable_style.flex_wrap == null) mutable_style.flex_wrap = self._flex_wrap;
-        mutable_style.direction = self._direction;
-        if (mutable_style.font_family == null) mutable_style.font_family = self._font_family;
-        if (mutable_style.scroll == null) mutable_style.scroll = self._scroll;
+        var resolved: types.ResolvedStyle = if (self._style) |style_ptr| .from(style_ptr) else .{};
+        if (resolved.position == null) resolved.position = self._pos;
+        if (resolved.visual == null) resolved.visual = if (self._visual) |*own| own else null;
+        if (resolved.interactive == null) resolved.interactive = if (self._interactive) |*own| own else null;
+        if (resolved.child_gap == null) resolved.child_gap = self._child_gap;
+        if (resolved.padding == null) resolved.padding = self._padding;
+        if (resolved.layout == null) resolved.layout = self._layout;
+        if (resolved.margin == null) resolved.margin = self._margin;
+        if (resolved.size == null) resolved.size = self._size;
+        if (resolved.transition == null) resolved.transition = self._transition;
+        if (resolved.flex_wrap == null) resolved.flex_wrap = self._flex_wrap;
+        resolved.direction = self._direction;
+        if (resolved.font_family == null) resolved.font_family = self._font_family;
+        if (resolved.scroll == null) resolved.scroll = self._scroll;
 
         if (self._id) |_id| {
-            mutable_style.id = _id;
+            resolved.id = _id;
         }
 
         if (self._class) |_class| {
-            mutable_style.style_id = _class;
+            resolved.style_id = _class;
         }
 
         var elem_decl = Vapor.ElementDecl{
             .state_type = _state_type,
             .elem_type = self._elem_type,
             .text = self._text,
-            .style = &mutable_style,
+            .resolved_style = &resolved,
             .alt = self._alt,
             .aria_label = self._aria_label,
             .animation_enter = self._animation_enter,
             .animation_exit = self._animation_exit,
             .name = self._name,
             .inlineStyle = self._inlineStyle,
-            .accessibility = self._accessibility,
+            .accessibility_ptr = if (self._accessibility) |*own| own else null,
             .attributes = self._attributes,
         };
 

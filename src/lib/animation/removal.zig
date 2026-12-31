@@ -60,7 +60,7 @@ const AnimationIntern = struct {
 
 const PendingRemoval = struct {
     uuid: []const u8,
-    node_index: u16,
+    node_index: u32,
     animation_id: AnimationId, // 2 bytes instead of duplicated string
     generation: u32, // for staleness detection
 };

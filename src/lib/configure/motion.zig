@@ -14,8 +14,17 @@ const VisualModule = @import("visual.zig");
 const checkVisual = VisualModule.checkVisual;
 
 /// Packs a node's transform and returns its hash.
-pub fn configureTransforms(ui_node: *UINode, style: *const Vapor.Style) u32 {
+pub fn configureTransforms(ui_node: *UINode, style: *const types.ResolvedStyle) u32 {
+    // The hash of no transform counts too, but only needs working out once.
+    if (style.transform_origin == null and (style.visual == null or style.visual.?.transform == null)) {
+        return comptime blk: {
+            @setEvalBranchQuota(100_000);
+            const none: types.PackedTransforms = .{};
+            break :blk std.hash.XxHash32.hash(0, std.mem.asBytes(&none));
+        };
+    }
     var hash_t: u32 = 0;
+    Configuration.packed_transforms = .{};
     if (style.transform_origin) |transform_origin| {
         Configuration.packed_transforms.transform_origin = transform_origin;
     }
@@ -83,6 +92,7 @@ pub fn configureAnimations(ui_node: *UINode, elem_decl: ElemDecl) u32 {
     if (!has_animation) return 0;
 
     var hash_a: u32 = 0;
+    Configuration.packed_animations = .{};
 
     if (elem_decl.animation_enter) |animation_enter| {
         Configuration.packed_animations.has_animation_enter = true;
@@ -116,12 +126,13 @@ pub fn configureAnimations(ui_node: *UINode, elem_decl: ElemDecl) u32 {
 }
 
 /// Packs a node's hover and focus-visible styles and returns their hash.
-pub fn configureInteractive(ui_node: *UINode, style: *const Vapor.Style) u32 {
+pub fn configureInteractive(ui_node: *UINode, style: *const types.ResolvedStyle) u32 {
     var hash_i: u32 = 0;
     const interactive = style.interactive orelse return hash_i;
-    if (interactive.hover) |hover| {
+    Configuration.packed_interactive = .{};
+    if (interactive.hover) |*hover| {
         var packed_hover: types.PackedVisual = .{};
-        checkVisual(&hover, &packed_hover);
+        checkVisual(hover, &packed_hover);
 
         Configuration.packed_interactive.has_hover = true;
         Configuration.packed_interactive.hover = packed_hover;
@@ -143,18 +154,18 @@ pub fn configureInteractive(ui_node: *UINode, style: *const Vapor.Style) u32 {
         if (hover_position.z_index) |z_index| Configuration.packed_interactive.hover_position.z_index = z_index;
     }
 
-    if (interactive.focus_visible) |focus_visible| {
+    if (interactive.focus_visible) |*focus_visible| {
         // Only what the focus style sets: a packed visual otherwise writes
         // `text-decoration: none`, taking a focused link's underline.
         var packed_focus: types.PackedVisual = .{ .text_decoration = .{ .type = .default } };
-        checkVisual(&focus_visible, &packed_focus);
+        checkVisual(focus_visible, &packed_focus);
         Configuration.packed_interactive.has_focus_visible = true;
         Configuration.packed_interactive.focus_visible = packed_focus;
     }
 
     hash_i = std.hash.XxHash32.hash(0, std.mem.asBytes(&Configuration.packed_interactive));
 
-    if (interactive.hover) |hover| {
+    if (interactive.hover) |*hover| {
         if (hover.animation) |animation| {
             Configuration.packed_interactive.hover.animation = Vapor.string_table.intern(animation) catch StringTable.null_handle;
             hash_i +%= hashKey(animation);

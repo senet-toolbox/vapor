@@ -345,10 +345,43 @@ test "reconciler handles keyed same-length reorder without removals" {
     Reconciler.traverseNodes(old_root, new_root);
 
     try std.testing.expect(Vapor.lib.has_dirty);
-    try std.testing.expect(child(new_root, 0).dirty);
-    try std.testing.expect(child(new_root, 1).dirty);
-    try std.testing.expect(!child(new_root, 2).dirty);
+    // Moving is the parent's news: nothing in the children themselves changed.
+    try std.testing.expect(new_root.children_changed);
+    try std.testing.expect(new_root.subtree_dirty);
+    for (0..3) |i| try std.testing.expect(!child(new_root, i).dirty);
     try std.testing.expectEqual(@as(usize, 0), Vapor.Animation.removalCount());
+}
+
+test "a change deep in the page marks the way to it, and nothing else" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const route_arena = initReconcilerRuntime(arena.allocator());
+    defer deinitReconcilerRuntime(arena.allocator(), route_arena);
+
+    const rows: []const NodeSpec = &.{
+        .{ .uuid = "a", .index = 0, .finger_print = 1 },
+        .{ .uuid = "b", .index = 1, .finger_print = 1 },
+        .{ .uuid = "c", .index = 2, .finger_print = 1 },
+    };
+    const old_root = try makeTree(arena.allocator(), rows);
+    const new_root = try makeTree(arena.allocator(), rows);
+    for ([_]*UINode{ old_root, new_root }, [_]u32{ 1, 2 }) |root, finger_print| {
+        const text = try arena.allocator().create(UINode);
+        text.* = .{ .uuid = "text", .finger_print = finger_print };
+        child(root, 1).appendChild(text);
+    }
+
+    Reconciler.traverseNodes(old_root, new_root);
+
+    try std.testing.expect(Vapor.lib.has_dirty);
+    try std.testing.expect(new_root.subtree_dirty and !new_root.dirty and !new_root.children_changed);
+    const b = child(new_root, 1);
+    try std.testing.expect(b.subtree_dirty and !b.dirty and !b.children_changed);
+    try std.testing.expect(b.first_child.?.dirty);
+    for ([_]usize{ 0, 2 }) |i| try std.testing.expect(!child(new_root, i).dirty and !child(new_root, i).subtree_dirty);
+
+    Vapor.lib.markChildrenNotDirty(new_root);
+    try std.testing.expect(!new_root.subtree_dirty and !b.subtree_dirty and !b.first_child.?.dirty);
 }
 
 test "reconciler marks keyed tail additions as added" {
@@ -1714,7 +1747,7 @@ fn ListPage() void {
     });
 }
 
-// The per-element tables (ARIA attributes, persisted text, `.ref()` handles)
+// The per-element tables (persisted text, `.ref()` handles)
 // kept an entry for every element id ever rendered, so a list that changed
 // its rows grew them forever.
 test "per-element tables drop elements that left the page" {
@@ -1723,32 +1756,28 @@ test "per-element tables drop elements that left the page" {
     Vapor.lib.resetRerender();
     Vapor.Animation.removal_queue.clearRetainingCapacity();
     Vapor.Page(.{ .route = "/list" }, ListPage, null);
-    const a11y = &Vapor.Testing.Accessibility.a11y_map;
     const texts = &Vapor.Testing.Components.text_string_table;
     const refs = &Vapor.lib.element_registry;
 
     list_len = 40;
     _ = try renderRoute("/root/list");
-    const a11y_full = a11y.count();
     const texts_full = texts.count();
     const refs_full = refs.count();
-    try std.testing.expect(a11y_full >= 40 and texts_full >= 40 and refs_full >= 40);
+    try std.testing.expect(texts_full >= 40 and refs_full >= 40);
 
     // The previous render's elements are kept for one more render.
     list_len = 2;
     _ = try renderRoute("/root/list");
-    try std.testing.expectEqual(a11y_full, a11y.count());
+    try std.testing.expectEqual(texts_full, texts.count());
     _ = try renderRoute("/root/list");
-    try std.testing.expectEqual(a11y_full - 38, a11y.count());
     try std.testing.expectEqual(texts_full - 38, texts.count());
     try std.testing.expectEqual(refs_full - 38, refs.count());
 
     // Elements still on the page keep their entries across many renders.
     for (0..5) |_| _ = try renderRoute("/root/list");
-    try std.testing.expectEqual(a11y_full - 38, a11y.count());
     try std.testing.expectEqual(texts_full - 38, texts.count());
     try std.testing.expectEqual(refs_full - 38, refs.count());
-    try std.testing.expect(refs.get(Vapor.lib.hashKey("row-1")) != null);
+    try std.testing.expect(refs.get(Vapor.Testing.KeyGenerator.keyOf("row-1")) != null);
 }
 
 // ── Vapor.testing: the harness apps use to test their pages ────────────────

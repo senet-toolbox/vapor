@@ -406,7 +406,7 @@ export fn registerAllListenerCallbacks() void {
                 }
 
                 const event_type_str = std.enums.tagName(Vapor.Types.EventType, handler.event_type) orelse unreachable;
-                var callback_id = hashKey(ui_node.uuid);
+                var callback_id: u32 = @truncate(ui_node.key);
                 callback_id +%= @backingInt(handler.event_type);
                 Wasm.createElementEventListener(ui_node.uuid.ptr, ui_node.uuid.len, event_type_str.ptr, event_type_str.len, callback_id);
             }

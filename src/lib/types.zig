@@ -806,6 +806,7 @@ pub const AnimationPlayState = enum(u8) {
 
 const StyleModule = @import("types/style.zig");
 pub const Style = StyleModule.Style;
+pub const ResolvedStyle = StyleModule.ResolvedStyle;
 pub const StyleFields = StyleModule.StyleFields;
 pub const ResponsiveStyle = StyleModule.ResponsiveStyle;
 pub const Visual = StyleModule.Visual;
@@ -882,6 +883,8 @@ pub const Attribute = struct {
 pub const ElementDeclaration = struct {
     hooks: HooksIds = .{},
     style: ?*const Style = null,
+    /// Internal: what the builders give instead of `style`.
+    resolved_style: ?*const ResolvedStyle = null,
     elem_type: ElementType,
     text: ?[]const u8 = null,
     svg: []const u8 = "",
@@ -905,6 +908,8 @@ pub const ElementDeclaration = struct {
     hover_style_fields: ?[]const StyleFields = null,
     inlineStyle: ?[]const u8 = null,
     accessibility: ?Accessibility = null,
+    /// Internal: what the builders give instead of `accessibility`.
+    accessibility_ptr: ?*const Accessibility = null,
     /// Set with `.attribute`, in call order.
     attributes: ?[]const Attribute = null,
     can_have_children: bool = true,

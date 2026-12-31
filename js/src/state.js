@@ -3,6 +3,8 @@ export const state = {
   initial_render: true,
   // A flag to ensure we don't schedule more than one render per frame.
   isRenderScheduled: false,
+  /** Whether that render runs right after the current event. */
+  isRenderPrompt: false,
   currentDepthNode: "",
   // The path the DOM shows, and whether the render in progress changes it.
   // Ids are positional, so another page reuses elements at the same spots;

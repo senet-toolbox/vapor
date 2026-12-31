@@ -241,8 +241,7 @@ pub fn ref(self: *const Self, element: *Element) Self {
     element._node_ptr = ui_node;
     new_self._element = element;
 
-    const uuid = ui_node.uuid;
-    Vapor.element_registry.put(hashKey(uuid), element) catch |err| {
+    Vapor.element_registry.put(ui_node.key, element) catch |err| {
         Vapor.report.err("bind: could not register element: {any}", .{err});
     };
     return new_self;

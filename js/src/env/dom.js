@@ -171,15 +171,11 @@ export const domBindings = {
     attributeLen,
     value,
   ) => {
+    // Read now: a render before the frame may reuse their memory.
+    if (!requireWasm()) return;
+    const id = readWasmString(idPtr, idLen);
+    const attribute = readWasmString(attributePtr, attributeLen);
     requestAnimationFrame(() => {
-      if (!requireWasm()) return;
-      const memory = new Uint8Array(wasmInstance.memory.buffer);
-      const id = new TextDecoder().decode(
-        memory.subarray(idPtr, idPtr + idLen),
-      );
-      const attribute = new TextDecoder().decode(
-        memory.subarray(attributePtr, attributePtr + attributeLen),
-      );
       const element = document.getElementById(id);
       if (element === null) {
         debug("Is Null");
@@ -367,15 +363,11 @@ export const domBindings = {
     return ptr;
   },
   getClientPos: (idPtr, idLen) => {
+    if (!requireWasm()) return;
+    const elementId = readWasmString(idPtr, idLen);
     requestAnimationFrame(() => {
-      if (!requireWasm()) return;
-      const memory = new Uint8Array(wasmInstance.memory.buffer);
-      const elementId = new TextDecoder().decode(
-        memory.subarray(idPtr, idPtr + idLen),
-      );
-
       const ptr = wasmInstance.allocate(6);
-      const bounds = new Float32Array(memory.buffer, ptr, 6);
+      const bounds = new Float32Array(wasmInstance.memory.buffer, ptr, 6);
 
       const element = document.getElementById(elementId);
       if (element === null) return;
@@ -400,9 +392,9 @@ export const domBindings = {
 
   // Element Focus & Interactions
   elementFocusWasm: (idPtr, idLen) => {
+    if (!requireWasm()) return;
+    const elementId = readWasmString(idPtr, idLen);
     requestAnimationFrame(() => {
-      if (!requireWasm()) return;
-      const elementId = readWasmString(idPtr, idLen);
       const element = document.getElementById(elementId);
       if (element) {
         element.focus();
@@ -491,12 +483,9 @@ export const domBindings = {
 
   // Dialog Elements
   showDialog: (idPtr, idLen) => {
+    if (!requireWasm()) return;
+    const id = readWasmString(idPtr, idLen);
     requestAnimationFrame(() => {
-      if (!requireWasm()) return;
-      const memory = new Uint8Array(wasmInstance.memory.buffer);
-      const id = new TextDecoder().decode(
-        memory.subarray(idPtr, idPtr + idLen),
-      );
       const dialog = document.getElementById(id);
       if (dialog === null) {
         debug("Is Null");
@@ -506,12 +495,9 @@ export const domBindings = {
     });
   },
   closeDialog: (idPtr, idLen) => {
+    if (!requireWasm()) return;
+    const id = readWasmString(idPtr, idLen);
     requestAnimationFrame(() => {
-      if (!requireWasm()) return;
-      const memory = new Uint8Array(wasmInstance.memory.buffer);
-      const id = new TextDecoder().decode(
-        memory.subarray(idPtr, idPtr + idLen),
-      );
       const dialog = document.getElementById(id);
       if (dialog === null) {
         debug("Is Null");

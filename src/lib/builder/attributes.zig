@@ -12,71 +12,63 @@ const types = @import("../types.zig");
 
 pub fn a11y(self: *const Self, accessibility: Accessibility) Self {
     var n = self.*;
-    n._accessibility = accessibility;
+    n.editAccessibility().* = accessibility;
     return n;
 }
 
 pub fn ariaLabel(self: *const Self, label: []const u8) Self {
     var n = self.*;
-    var acc = n._accessibility orelse Accessibility{};
+    const acc = n.editAccessibility();
     acc.label = label;
-    n._accessibility = acc;
     return n;
 }
 
 pub fn role(self: *const Self, r: Accessibility.Role) Self {
     var n = self.*;
-    var acc = n._accessibility orelse Accessibility{};
+    const acc = n.editAccessibility();
     acc.role = r;
-    n._accessibility = acc;
     return n;
 }
 
 pub fn ariaExpanded(self: *const Self, expanded: bool) Self {
     var n = self.*;
-    var acc = n._accessibility orelse Accessibility{};
+    const acc = n.editAccessibility();
     acc.expanded = expanded;
-    n._accessibility = acc;
     return n;
 }
 
 pub fn ariaSelected(self: *const Self, selected: bool) Self {
     var n = self.*;
-    var acc = n._accessibility orelse Accessibility{};
+    const acc = n.editAccessibility();
     acc.selected = selected;
-    n._accessibility = acc;
     return n;
 }
 
 pub fn ariaControls(self: *const Self, uuid: []const u8) Self {
     var n = self.*;
-    var acc = n._accessibility orelse Accessibility{};
+    const acc = n.editAccessibility();
     acc.controls = uuid;
-    n._accessibility = acc;
     return n;
 }
 
 pub fn ariaActiveDescendant(self: *const Self, uuid: ?[]const u8) Self {
     var n = self.*;
-    var acc = n._accessibility orelse Accessibility{};
+    const acc = n.editAccessibility();
     acc.active_descendant = uuid;
-    n._accessibility = acc;
     return n;
 }
 
 pub fn ariaHidden(self: *const Self, hidden_val: bool) Self {
     var n = self.*;
-    var acc = n._accessibility orelse Accessibility{};
+    const acc = n.editAccessibility();
     acc.hidden = hidden_val;
-    n._accessibility = acc;
     return n;
 }
 
 pub fn tabIndex(self: *const Self, index: i16) Self {
     var n = self.*;
-    var acc = n._accessibility orelse Accessibility{};
+    const acc = n.editAccessibility();
     acc.tab_index = index;
-    n._accessibility = acc;
     return n;
 }
 

@@ -4,12 +4,9 @@
 const std = @import("std");
 const UIContext = @import("UITree.zig");
 const Vapor = @import("vapor.zig");
-const Style = @import("types.zig").Style;
-const Color = @import("types.zig").Color;
 const UINode = @import("UITree.zig").UINode;
-const utils = @import("utils.zig");
-const hashKey = utils.hashKey;
-const Self = @This();
+const KeyGenerator = @import("key.zig").KeyGenerator;
+const HashedKeyMap = @import("abstractions.zig").HashedKeyMap;
 
 /// Diffs the new render tree against the old one, marking nodes dirty, added or
 /// removed for the runtime.
@@ -21,277 +18,104 @@ pub fn reconcile(old_ctx: *UIContext, new_ctx: *UIContext) void {
     traverseNodes(old_ctx.root.?, new_ctx.root.?);
 }
 
-// --- Child Iteration Helpers ---
-
-/// Get child at index (O(n))
-fn childAt(node: *UINode, index: usize) ?*UINode {
-    var i: usize = 0;
-    var child = node.first_child;
-    while (child) |c| {
-        if (i == index) return c;
-        i += 1;
-        child = c.next_sibling;
-    }
-    return null;
+/// What `node` is matched by.
+fn identity(node: *const UINode) u64 {
+    return if (node.key != 0) node.key else KeyGenerator.keyOf(node.uuid);
 }
 
-// --- Child Reconciliation Helpers ---
-
-/// Case: Old children exist, new children list is empty.
-fn removeAllChildren(old_node: *UINode) void {
-    var j: usize = 0;
-    var child = old_node.first_child;
-    while (child) |old_child| {
-        // Vapor.removed_nodes.append(.{ .uuid = old_child.uuid, .index = j }) catch {};
-        Vapor.Animation.removal_queue.enqueue(old_child, j) catch {};
-        j += 1;
-        child = old_child.next_sibling;
-    }
-    if (j > 0) {
-        Vapor.has_dirty = true;
-    }
+fn same(a: *const UINode, b: *const UINode) bool {
+    return identity(a) == identity(b);
 }
 
-/// Case: Old children list is empty, new children exist.
-fn addAllChildren(new_node: *UINode) void {
-    var child = new_node.first_child;
-    while (child) |node| {
-        Vapor.markChildrenDirty(node);
-        child = node.next_sibling;
-    }
+/// Has the runtime check the places of `node`'s children.
+fn markChildrenChanged(node: *UINode) void {
+    node.children_changed = true;
     Vapor.has_dirty = true;
+    var next: ?*UINode = node;
+    while (next) |ancestor| : (next = ancestor.parent) {
+        if (ancestor.subtree_dirty) return;
+        ancestor.subtree_dirty = true;
+    }
 }
 
-/// Build arrays from linked lists for keyed diffing
-/// Returns allocated slices that should be used within the same frame
-fn buildChildArray(node: *UINode, count: usize) ?[]*UINode {
-    if (count == 0) return null;
+fn add(node: *UINode) void {
+    node.state_type = .added;
+    Vapor.markChildrenDirty(node);
+}
 
-    const items = Vapor.arena(.frame).alloc(*UINode, count) catch return null;
-    var i: usize = 0;
-    var child = node.first_child;
-    while (child) |c| {
-        if (i >= count) break;
-        items[i] = c;
-        i += 1;
-        child = c.next_sibling;
+fn remove(node: *UINode, index: usize) void {
+    Vapor.Animation.removal_queue.enqueue(node, index) catch |err| {
+        Vapor.report.err("Could not remove element {s}: {any}", .{ node.uuid, err });
+    };
+}
+
+/// Matches the children of a node with those it had, by identity.
+fn reconcileChildren(old_node: *UINode, new_node: *UINode) void {
+    var old = old_node.first_child;
+    var new = new_node.first_child;
+
+    // Most renders: the same children in the same order.
+    var index: usize = 0;
+    while (old != null and new != null and same(old.?, new.?)) : (index += 1) {
+        traverseNodes(old.?, new.?);
+        old = old.?.next_sibling;
+        new = new.?.next_sibling;
+    }
+    if (old == null and new == null) return;
+
+    markChildrenChanged(new_node);
+    if (old == null) {
+        while (new) |node| : (new = node.next_sibling) {
+            if (index == 0) Vapor.markChildrenDirty(node) else add(node);
+        }
+        return;
+    }
+    if (new == null) {
+        while (old) |node| : ({
+            old = node.next_sibling;
+            index += 1;
+        }) remove(node, index);
+        return;
+    }
+    reconcileRest(old.?, old_node.children_count - index, new.?, new_node.children_count - index, index);
+}
+
+/// Matches the children from the first that differs on.
+fn reconcileRest(first_old: *UINode, old_count: usize, first_new: *UINode, new_count: usize, first_index: usize) void {
+    const allocator = Vapor.arena(.frame);
+    const old_items = childArray(allocator, first_old, old_count);
+    const new_items = childArray(allocator, first_new, new_count);
+
+    var old_end = old_items.len;
+    var new_end = new_items.len;
+    while (old_end > 0 and new_end > 0 and same(old_items[old_end - 1], new_items[new_end - 1])) {
+        old_end -= 1;
+        new_end -= 1;
+        traverseNodes(old_items[old_end], new_items[new_end]);
+    }
+
+    // The old ones not found again yet.
+    var left: HashedKeyMap(u64, *UINode) = .init(allocator);
+    left.ensureTotalCapacity(@intCast(old_end)) catch @panic("vapor: out of memory comparing renders");
+    for (old_items[0..old_end]) |node| left.putAssumeCapacity(identity(node), node);
+
+    for (new_items[0..new_end]) |node| {
+        if (left.fetchRemove(identity(node))) |found| traverseNodes(found.value, node) else add(node);
+    }
+    if (left.count() == 0) return;
+    for (old_items[0..old_end], first_index..) |node, index| {
+        if (left.get(identity(node)) == node) remove(node, index);
+    }
+}
+
+fn childArray(allocator: std.mem.Allocator, first: *UINode, count: usize) []*UINode {
+    const items = allocator.alloc(*UINode, count) catch @panic("vapor: out of memory comparing renders");
+    var child: ?*UINode = first;
+    for (items) |*item| {
+        item.* = child.?;
+        child = child.?.next_sibling;
     }
     return items;
-}
-
-/// Case: Keyed-diffing when old_items.len > new_items.len (Deletions)
-fn reconcileDeletions(old_node: *UINode, new_node: *UINode, len_old: usize, len_new: usize) void {
-    // Build temporary arrays for keyed diffing
-    const old_items = buildChildArray(old_node, len_old) orelse return;
-    const new_items = buildChildArray(new_node, len_new) orelse return;
-
-    var node_map = std.StringHashMap(usize).init(Vapor.arena(.frame));
-    defer node_map.deinit();
-
-    // 1. Sync from start
-    var i: usize = 0;
-    while (i < len_new) : (i += 1) {
-        if (std.mem.eql(u8, old_items[i].uuid, new_items[i].uuid)) {
-            traverseNodes(old_items[i], new_items[i]);
-        } else {
-            break;
-        }
-    }
-
-    // 2. Sync from end
-    var back_i_old: usize = len_old;
-    var back_i_new: usize = len_new;
-    while (back_i_new > i and back_i_old > i) {
-        const old_child = old_items[back_i_old - 1];
-        const new_child = new_items[back_i_new - 1];
-
-        if (std.mem.eql(u8, old_child.uuid, new_child.uuid)) {
-            traverseNodes(old_child, new_child);
-            back_i_old -= 1;
-            back_i_new -= 1;
-        } else {
-            break;
-        }
-    }
-
-    // 3. Process the middle "un-synced" section
-    const start = i;
-    const end_new = back_i_new;
-
-    // Add all *old* nodes from the middle section to the map
-    for (old_items[start..back_i_old], start..) |old_child, j| {
-        node_map.put(old_child.uuid, j) catch {
-            Vapor.report.err("Could not put node into node_map {any}", .{old_child.uuid});
-        };
-    }
-
-    // Iterate *new* nodes in the middle section
-    if (end_new > start) {
-        for (new_items[start..end_new]) |new_child| {
-            if (node_map.fetchRemove(new_child.uuid)) |old_child_entry| {
-                const old_child = old_items[old_child_entry.value];
-                traverseNodes(old_child, new_child);
-                Vapor.has_dirty = true;
-            } else {
-                new_child.dirty = true;
-                Vapor.has_dirty = true;
-                new_child.state_type = .added;
-                Vapor.markChildrenDirty(new_child);
-            }
-        }
-    }
-
-    // 4. Any nodes left in the map are deletions
-    var node_itr = node_map.iterator();
-    while (node_itr.next()) |entry| {
-        const j = entry.value_ptr.*;
-        // const uuid = entry.key_ptr.*;
-        const old_child = old_items[j];
-        // Vapor.removed_nodes.append(.{ .uuid = uuid, .index = j }) catch {};
-        Vapor.Animation.removal_queue.enqueue(old_child, j) catch {};
-        Vapor.has_dirty = true;
-    }
-}
-
-fn reconcileSame(old_node: *UINode, new_node: *UINode, len: usize) void {
-    // Build temporary arrays for keyed diffing
-    const old_items = buildChildArray(old_node, len) orelse return;
-    const new_items = buildChildArray(new_node, len) orelse return;
-
-    var node_map = std.StringHashMap(usize).init(Vapor.arena(.frame));
-    defer node_map.deinit();
-
-    // 1. Sync from start
-    var i: usize = 0;
-    while (i < len) : (i += 1) {
-        if (std.mem.eql(u8, old_items[i].uuid, new_items[i].uuid)) {
-            traverseNodes(old_items[i], new_items[i]);
-        } else {
-            break;
-        }
-    }
-
-    // 2. Sync from end
-    var back_i: usize = len;
-    while (back_i > i) {
-        const old_child = old_items[back_i - 1];
-        const new_child = new_items[back_i - 1];
-
-        if (std.mem.eql(u8, old_child.uuid, new_child.uuid)) {
-            traverseNodes(old_child, new_child);
-            back_i -= 1;
-        } else {
-            break;
-        }
-    }
-
-    // 3. Process the middle "un-synced" section
-    const start = i;
-    const end = back_i;
-    var structural_change = false;
-
-    // Add all *new* nodes from the middle section to the map
-    for (new_items[start..end], start..) |new_child, j| {
-        node_map.put(new_child.uuid, j) catch {
-            Vapor.report.err("Could not put node into node_map {any}", .{new_child.uuid});
-        };
-    }
-
-    // Iterate *old* nodes in the middle section
-    for (old_items[start..end], start..) |old_child, offset| {
-        if (node_map.fetchRemove(old_child.uuid)) |new_child_entry| {
-            const new_child = new_items[new_child_entry.value];
-            traverseNodes(old_child, new_child);
-            structural_change = true;
-        } else {
-            // Vapor.removed_nodes.append(.{ .uuid = old_child.uuid, .index = offset }) catch {};
-            Vapor.Animation.removal_queue.enqueue(old_child, offset) catch {};
-            structural_change = true;
-        }
-    }
-
-    // 4. Any nodes left in the map are additions
-    var node_itr = node_map.iterator();
-    while (node_itr.next()) |entry| {
-        const new_child_index = entry.value_ptr.*;
-        const new_child = new_items[new_child_index];
-        new_child.state_type = .added;
-        Vapor.markChildrenDirty(new_child);
-        structural_change = true;
-    }
-    if (structural_change) {
-        Vapor.has_dirty = true;
-    }
-}
-
-/// Case: Keyed-diffing when new_items.len > old_items.len (Additions)
-fn reconcileAdditions(old_node: *UINode, new_node: *UINode, len_old: usize, len_new: usize) void {
-    // Build temporary arrays for keyed diffing
-    const old_items = buildChildArray(old_node, len_old) orelse return;
-    const new_items = buildChildArray(new_node, len_new) orelse return;
-
-    var node_map = std.StringHashMap(usize).init(Vapor.arena(.frame));
-    defer node_map.deinit();
-
-    // 1. Sync from start
-    var i: usize = 0;
-    while (i < len_old) : (i += 1) {
-        if (std.mem.eql(u8, old_items[i].uuid, new_items[i].uuid)) {
-            traverseNodes(old_items[i], new_items[i]);
-        } else {
-            break;
-        }
-    }
-
-    // 2. Sync from end
-    var back_i_old: usize = len_old;
-    var back_i_new: usize = len_new;
-    while (back_i_old > i and back_i_new > i) {
-        const old_child = old_items[back_i_old - 1];
-        const new_child = new_items[back_i_new - 1];
-
-        if (std.mem.eql(u8, old_child.uuid, new_child.uuid)) {
-            traverseNodes(old_child, new_child);
-            back_i_old -= 1;
-            back_i_new -= 1;
-        } else {
-            break;
-        }
-    }
-
-    // 3. Process the middle "un-synced" section
-    const start = i;
-    const end_old = back_i_old;
-    const end_new = back_i_new;
-
-    // Add all *new* nodes from the middle section to the map
-    for (new_items[start..end_new], start..) |new_child, j| {
-        node_map.put(new_child.uuid, j) catch {
-            Vapor.report.err("Could not put node into node_map {any}", .{new_child.uuid});
-        };
-    }
-
-    // Iterate *old* nodes in the middle section
-    for (old_items[start..end_old], start..) |old_child, offset| {
-        if (node_map.fetchRemove(old_child.uuid)) |new_child_entry| {
-            const new_child = new_items[new_child_entry.value];
-            traverseNodes(old_child, new_child);
-            Vapor.has_dirty = true;
-        } else {
-            // Vapor.removed_nodes.append(.{ .uuid = old_child.uuid, .index = offset }) catch {};
-            Vapor.Animation.removal_queue.enqueue(old_child, offset) catch {};
-        }
-    }
-
-    // 4. Any nodes left in the map are additions
-    var node_itr = node_map.iterator();
-    while (node_itr.next()) |entry| {
-        const new_child_index = entry.value_ptr.*;
-        const new_child = new_items[new_child_index];
-        new_child.state_type = .added;
-        Vapor.markChildrenDirty(new_child);
-    }
-    Vapor.has_dirty = true;
 }
 
 // --- Main Reconciler Function ---
@@ -325,53 +149,29 @@ pub fn traverseNodes(old_node: *UINode, new_node: *UINode) void {
         }
     }
 
-    var is_dirty = changed or
-        Vapor.rerender_everything or new_node.index != old_node.index;
+    // The runtime runs these hooks by the id it has for the element.
+    const hooks_moved = new_node.on_callbacks[1] != old_node.on_callbacks[1] or new_node.on_callbacks[2] != old_node.on_callbacks[2];
 
-    if (!std.mem.eql(u8, old_node.uuid, new_node.uuid)) {
-        is_dirty = true;
-    }
-
-    new_node.dirty = is_dirty;
-    if (is_dirty) {
+    // A place among its siblings is not the node's own: `children_changed`
+    // on its parent covers it.
+    if (changed or hooks_moved or new_node.layer != old_node.layer or !same(old_node, new_node) or Vapor.rerender_everything) {
+        new_node.markDirty();
         Vapor.has_dirty = true;
     }
+    if (Vapor.rerender_everything) markChildrenChanged(new_node);
 
     // --- 2. Reconcile children ---
-    const old_count = old_node.children_count;
-    const new_count = new_node.children_count;
-
-    if (new_count == 0) {
-        if (old_count > 0) {
-            // Case: New is empty, Old had items -> Remove all old
-            removeAllChildren(old_node);
-        }
-        // Else: Both empty -> Do nothing
-    } else if (old_count == 0) {
-        // Case: New has items, Old was empty -> Add all new
-        addAllChildren(new_node);
-    } else if (old_count == new_count) {
-        // Case: Same length -> keyed diff with prefix/suffix fast paths
-        reconcileSame(old_node, new_node, old_count);
-    } else {
-        // Case: Different lengths -> keyed diff.
-        //
-        // The diff matches children on uuid. For a child that never called
-        // `.id()`, `KeyGenerator.generateKey` derives that uuid from the node's
-        // position, so moving it changes its identity and the diff sees a
-        // delete plus an insert rather than a move. Since removals are deferred
-        // through the animation queue while additions apply immediately, both
-        // copies are briefly live — the "duplicated button on switch toggle".
-        //
-        // `.id()` fixes this: it writes the uuid directly, so identity survives
-        // the move and the suffix scan below matches the node. Callers with
-        // reorderable lists are expected to use it. See the two tests
-        // "keyed diff cannot recognise a node that moved" and "a caller-set id
-        // survives a move".
-        if (old_count > new_count) {
-            reconcileDeletions(old_node, new_node, old_count, new_count);
-        } else {
-            reconcileAdditions(old_node, new_node, old_count, new_count);
-        }
-    }
+    //
+    // Children are matched on their key. For a child that never called
+    // `.id()`, `KeyGenerator.generateKey` derives that key from the node's
+    // position, so moving it changes its identity and the diff sees a
+    // delete plus an insert rather than a move. Since removals are deferred
+    // through the animation queue while additions apply immediately, both
+    // copies are briefly live — the "duplicated button on switch toggle".
+    //
+    // `.id()` fixes this: the key is the id's, so identity survives the move.
+    // Callers with reorderable lists are expected to use it. See the two
+    // tests "keyed diff cannot recognise a node that moved" and "a caller-set
+    // id survives a move".
+    reconcileChildren(old_node, new_node);
 }

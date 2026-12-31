@@ -5,12 +5,6 @@ const std = @import("std");
 const Writer = @import("Writer.zig");
 const UINode = @import("UITree.zig").UINode;
 const utils = @import("utils.zig");
-const NodeTable = @import("node_table.zig").NodeTable;
-const Attribute = @import("types.zig").Attribute;
-
-pub var a11y_map: NodeTable(Accessibility) = undefined;
-/// Each element's `.attribute` pairs, written beside its ARIA attributes.
-pub var attribute_map: NodeTable([]const Attribute) = undefined;
 
 // In your exports or wherever you expose to JS
 
@@ -28,10 +22,9 @@ export fn getAccessibilityAttributes(ui_node: *UINode) usize {
 /// string (` role="dialog" data-kind="box"`), values escaped. The runtime
 /// parses it the same way, so both reach the page alike.
 pub fn nodeAttributeString(ui_node: *const UINode) []const u8 {
-    const key = utils.hashKey(ui_node.uuid);
     writer.init(&buffer);
-    if (a11y_map.get(key)) |acc| writeAttributes(acc) catch return "";
-    if (attribute_map.get(key)) |attrs| {
+    if (ui_node.aria) |aria| writeAttributes(aria.*) catch return "";
+    if (ui_node.attributes) |attrs| {
         for (attrs) |attr| {
             writer.write(" ") catch return "";
             writer.write(attr.name) catch return "";

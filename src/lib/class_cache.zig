@@ -11,6 +11,7 @@ const std = @import("std");
 const Vapor = @import("vapor.zig");
 const Wasm = Vapor.Wasm;
 const utils = @import("utils.zig");
+const HashedKeyMap = @import("abstractions.zig").HashedKeyMap;
 
 pub const ClassType = enum {
     layout,
@@ -24,6 +25,10 @@ pub const ClassType = enum {
     responsive,
     target_visual,
 };
+
+/// Changes with every render, and with every new cache. What is remembered
+/// about a stored style holds for one epoch: between renders it may be evicted.
+pub var epoch: u32 = 1;
 
 pub const ClassCache = struct {
     const Self = @This();
@@ -54,30 +59,36 @@ pub const ClassCache = struct {
 
     allocator: std.mem.Allocator,
     /// Generated classes used by a recent render.
-    map: std.AutoHashMap(Hash, Class),
+    map: HashedKeyMap(Hash, Class),
     /// Hashes of user-named classes (`.style_id`, hover targets) whose rule
     /// has been written. These are never removed.
-    defined: std.AutoHashMap(Hash, void),
+    defined: HashedKeyMap(Hash, void),
     /// Names of classes queued for removal, owned by `allocator`.
     tombstones: std.array_list.Managed([]const u8),
     /// Class attributes by everything that goes into them; texts owned by
     /// `allocator`.
-    strings: std.AutoHashMap(Hash, ClassString),
+    strings: HashedKeyMap(Hash, ClassString),
     /// Called for each generated class the sweep drops, so the style data
     /// behind it can go too. `Vapor.init` sets it to `Packer.evict`.
     on_evict: ?*const fn (ClassType, Hash) void = null,
     render: u32 = 0,
     now_ms: f64 = 0,
     last_sweep_ms: f64 = 0,
+    /// The classes marked last, by the low bits of their hash: most elements
+    /// use the same few.
+    marked: [64]Marked = @splat(.{}),
+
+    const Marked = struct { epoch: u32 = 0, hash: Hash = 0, type: ClassType = .defined };
 
     /// An empty cache.
     pub fn init(class_cache: *Self, allocator: std.mem.Allocator) !void {
+        epoch +%= 1;
         class_cache.* = .{
             .allocator = allocator,
-            .map = std.AutoHashMap(Hash, Class).init(allocator),
-            .defined = std.AutoHashMap(Hash, void).init(allocator),
+            .map = HashedKeyMap(Hash, Class).init(allocator),
+            .defined = HashedKeyMap(Hash, void).init(allocator),
             .tombstones = std.array_list.Managed([]const u8).init(allocator),
-            .strings = std.AutoHashMap(Hash, ClassString).init(allocator),
+            .strings = HashedKeyMap(Hash, ClassString).init(allocator),
         };
     }
 
@@ -111,17 +122,21 @@ pub const ClassCache = struct {
     /// Starts a render at time `now_ms`; classes marked from here on count as
     /// used by it.
     pub fn beginRender(self: *Self, now_ms: f64) void {
+        epoch +%= 1;
         self.render +%= 1;
         self.now_ms = now_ms;
     }
 
     /// Records that the current render uses the generated class `hash`.
     pub fn markUsed(self: *Self, hash: Hash, class_type: ClassType) !void {
+        const last = &self.marked[hash % self.marked.len];
+        if (last.epoch == epoch and last.hash == hash and last.type == class_type) return;
         try self.map.put(hash, .{
             .type = class_type,
             .last_render = self.render,
             .last_seen_ms = self.now_ms,
         });
+        last.* = .{ .epoch = epoch, .hash = hash, .type = class_type };
     }
 
     /// The cached class attribute for `key`, marking it used by this render.

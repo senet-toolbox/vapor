@@ -10,12 +10,12 @@ const types = @import("../types.zig");
 const Vapor = @import("../vapor.zig");
 const Color = types.Color;
 const Shadow = @import("../Shadow.zig");
+const Boxes = @import("../boxes.zig");
 
 pub fn fontStyle(self: *const Self, font_style: types.FontStyle) Self {
     var n = self.*;
-    var v = n._visual orelse types.Visual{};
+    const v = n.editVisual();
     v.font_style = font_style;
-    n._visual = v;
     return n;
 }
 
@@ -25,9 +25,8 @@ pub fn ellipsis(self: *const Self, value: types.Ellipsis) Self {
         return self.*;
     }
     var n = self.*;
-    var v = n._visual orelse types.Visual{};
+    const v = n.editVisual();
     v.ellipsis = value;
-    n._visual = v;
     return n;
 }
 
@@ -43,17 +42,15 @@ pub fn maxLines(self: *const Self, lines: u8) Self {
 
 pub fn fill(self: *const Self, value: types.Color) Self {
     var n = self.*;
-    var v = n._visual orelse types.Visual{};
+    const v = n.editVisual();
     v.fill = value;
-    n._visual = v;
     return n;
 }
 
 pub fn stroke(self: *const Self, value: types.Color) Self {
     var n = self.*;
-    var v = n._visual orelse types.Visual{};
+    const v = n.editVisual();
     v.stroke = value;
-    n._visual = v;
     return n;
 }
 
@@ -71,49 +68,43 @@ pub fn inheritHover(self: *const Self, fields: []const types.StyleFields) Self {
 
 pub fn bold(self: *const Self) Self {
     var n = self.*;
-    var v = n._visual orelse types.Visual{};
+    const v = n.editVisual();
     v.font_weight = 700;
-    n._visual = v;
     return n;
 }
 
 pub fn whiteSpace(self: *const Self, value: types.WhiteSpace) Self {
     var n = self.*;
-    var v = n._visual orelse types.Visual{};
+    const v = n.editVisual();
     v.white_space = value;
-    n._visual = v;
     return n;
 }
 
 pub fn overflowWrap(self: *const Self, value: types.OverflowWrap) Self {
     var n = self.*;
-    var v = n._visual orelse types.Visual{};
+    const v = n.editVisual();
     v.overflow_wrap = value;
-    n._visual = v;
     return n;
 }
 
 pub fn textTransform(self: *const Self, value: types.TextTransform) Self {
     var n = self.*;
-    var v = n._visual orelse types.Visual{};
+    const v = n.editVisual();
     v.text_transform = value;
-    n._visual = v;
     return n;
 }
 
 pub fn letterSpacing(self: *const Self, px: f32) Self {
     var n = self.*;
-    var v = n._visual orelse types.Visual{};
+    const v = n.editVisual();
     v.letter_spacing = px;
-    n._visual = v;
     return n;
 }
 
 pub fn lineHeight(self: *const Self, px: f32) Self {
     var n = self.*;
-    var v = n._visual orelse types.Visual{};
+    const v = n.editVisual();
     v.line_height = px;
-    n._visual = v;
     return n;
 }
 
@@ -132,17 +123,15 @@ pub fn morph(self: *const Self, m: bool) Self {
 
 pub fn fontSize(self: *const Self, font_size: u8) Self {
     var n = self.*;
-    var v = n._visual orelse types.Visual{};
+    const v = n.editVisual();
     v.font_size = font_size;
-    n._visual = v;
     return n;
 }
 
 pub fn fontWeight(self: *const Self, value: u16) Self {
     var n = self.*;
-    var v = n._visual orelse types.Visual{};
+    const v = n.editVisual();
     v.font_weight = value;
-    n._visual = v;
     return n;
 }
 
@@ -164,9 +153,8 @@ pub fn animationEnter(self: *const Self, animation_tag: ?[]const u8) Self {
 pub fn animation(self: *const Self, animation_tag: ?[]const u8) Self {
     if (animation_tag) |a| {
         var n = self.*;
-        var v = n._visual orelse types.Visual{};
+        const v = n.editVisual();
         v.animation = a;
-        n._visual = v;
         return n;
     }
     return self.*;
@@ -204,125 +192,109 @@ pub fn transition(self: *const Self, _transition: types.Transition) Self {
 
 pub fn transform(self: *const Self, value: ?types.Transform) Self {
     var n = self.*;
-    var v = n._visual orelse types.Visual{};
+    const v = n.editVisual();
     v.transform = value;
-    n._visual = v;
     return n;
 }
 
 pub fn scale(self: *const Self, value: f16) Self {
     var n = self.*;
-    var v = n._visual orelse types.Visual{};
+    const v = n.editVisual();
     v.transform = .scaleDecimal(value);
-    n._visual = v;
     return n;
 }
 
 pub fn textColor(self: *const Self, color: ?Color) Self {
     var n = self.*;
-    var v = n._visual orelse types.Visual{};
+    const v = n.editVisual();
     v.text_color = color;
-    n._visual = v;
     return n;
 }
 
 pub fn font(self: *const Self, font_size_val: u8, font_weight: ?u16, color: ?Color) Self {
     var n = self.*;
-    var v = n._visual orelse types.Visual{};
+    const v = n.editVisual();
     v.font_size = font_size_val;
     v.font_weight = font_weight;
     v.text_color = color;
-    n._visual = v;
     return n;
 }
 
 pub fn blur(self: *const Self, value: ?u8) Self {
     var n = self.*;
-    var v = n._visual orelse types.Visual{};
+    const v = n.editVisual();
     v.blur = value;
-    n._visual = v;
     return n;
 }
 
 pub fn background(self: *const Self, value: types.Color) Self {
     var n = self.*;
-    var v = n._visual orelse types.Visual{};
+    const v = n.editVisual();
     v.background = value;
-    n._visual = v;
     return n;
 }
 
 pub fn outline(self: *const Self, value: types.Outline, color: ?Color) Self {
     var new_self: Self = self.*;
-    var visual = new_self._visual orelse types.Visual{};
+    const visual = new_self.editVisual();
     visual.outline = value;
     visual.outline_color = color;
-    new_self._visual = visual;
     return new_self;
 }
 
 pub fn shadow(self: *const Self, value: ?Shadow) Self {
     if (value == null) return self.*;
     var n = self.*;
-    var v = n._visual orelse types.Visual{};
+    const v = n.editVisual();
     if (self._elem_type == .Text or self._elem_type == .TextFmt) {
         v.text_shadow = value.?;
     } else {
         v.new_shadow = value.?;
     }
-    n._visual = v;
     return n;
 }
 
 pub fn layer(self: *const Self, value: ?types.BackgroundLayer) Self {
     if (value == null) return self.*;
     var n = self.*;
-    var v = n._visual orelse types.Visual{};
+    const v = n.editVisual();
     v.layer = value;
-    n._visual = v;
     return n;
 }
 
 pub fn layers(self: *const Self, value: ?[]const types.BackgroundLayer) Self {
     if (value == null) return self.*;
     var n = self.*;
-    var v = n._visual orelse types.Visual{};
+    const v = n.editVisual();
     v.layers = value;
-    n._visual = v;
     return n;
 }
 
 pub fn textDecoration(self: *const Self, value: types.TextDecoration) Self {
     var n = self.*;
-    var v = n._visual orelse types.Visual{};
+    const v = n.editVisual();
     v.text_decoration = value;
-    n._visual = v;
     return n;
 }
 
 pub fn hoverScale(self: *const Self) Self {
     var n = self.*;
-    var i = n._interactive orelse types.Interactive{};
-    var h = i.hover orelse types.Visual{};
+    const h = n.editHover();
     h.transform = .scale();
-    i.hover = h;
-    n._interactive = i;
     return n;
 }
 
 pub fn hover(self: *const Self, value: types.Visual) Self {
     var n = self.*;
-    var i = n._interactive orelse types.Interactive{};
+    const i = n.editInteractive();
     i.hover = value;
-    n._interactive = i;
     return n;
 }
 
 pub fn focusVisible(self: *const Self, value: types.Visual) Self {
     var n = self.*;
-    var i = n._interactive orelse types.Interactive{};
+    const i = n.editInteractive();
     i.focus_visible = value;
-    n._interactive = i;
     return n;
 }
 
@@ -333,51 +305,43 @@ pub fn focusRing(self: *const Self, color: types.Color) Self {
 pub fn hoverTarget(self: *const Self, target: []const u8, value: types.Visual) Self {
     var n = self.*;
     n._target = target;
-    n._target_visual = value;
+    if (n._target_visual == null) n._target_visual = Boxes.visuals.take();
+    n._target_visual.?.* = value;
     return n;
 }
 
 pub fn hoverBackground(self: *const Self, color: types.Color) Self {
     var n = self.*;
-    var i = n._interactive orelse types.Interactive{};
-    var h = i.hover orelse types.Visual{};
+    const h = n.editHover();
     h.background = color;
-    i.hover = h;
-    n._interactive = i;
     return n;
 }
 
 pub fn pointer(self: *const Self) Self {
     var n = self.*;
-    var v = n._visual orelse types.Visual{};
+    const v = n.editVisual();
     v.cursor = .pointer;
-    n._visual = v;
     return n;
 }
 
 pub fn noDecoration(self: *const Self) Self {
     var n = self.*;
-    var v = n._visual orelse types.Visual{};
+    const v = n.editVisual();
     v.text_decoration = .none;
-    n._visual = v;
     return n;
 }
 
 pub fn opacity(self: *const Self, value: f16) Self {
     var n = self.*;
-    var v = n._visual orelse types.Visual{};
+    const v = n.editVisual();
     v.opacity = value;
-    n._visual = v;
     return n;
 }
 
 pub fn hoverText(self: *const Self, color: Color) Self {
     var n = self.*;
-    var i = n._interactive orelse types.Interactive{};
-    var h = i.hover orelse types.Visual{};
+    const h = n.editHover();
     h.text_color = color;
-    i.hover = h;
-    n._interactive = i;
     return n;
 }
 
@@ -389,45 +353,40 @@ pub fn transformOrigin(self: *const Self, value: types.TransformOrigin) Self {
 
 pub fn cursor(self: *const Self, value: types.Cursor) Self {
     var n = self.*;
-    var v = n._visual orelse types.Visual{};
+    const v = n.editVisual();
     v.cursor = value;
-    n._visual = v;
     return n;
 }
 
 pub fn border(self: *const Self, value: types.Border) Self {
     var n = self.*;
-    var v = n._visual orelse types.Visual{};
+    const v = n.editVisual();
     v.border = value;
-    n._visual = v;
     return n;
 }
 
 pub fn borderStyle(self: *const Self, value: types.BorderStyle) Self {
     var n = self.*;
-    var v = n._visual orelse types.Visual{};
+    const v = n.editVisual();
     var b = v.border orelse types.Border{};
     b.style = value;
     v.border = b;
-    n._visual = v;
     return n;
 }
 
 pub fn radius(self: *const Self, value: types.BorderRadius) Self {
     var n = self.*;
-    var v = n._visual orelse types.Visual{};
+    const v = n.editVisual();
     var b = v.border orelse types.Border{};
     b.radius = value;
     v.border = b;
-    n._visual = v;
     return n;
 }
 
 pub fn colorMix(self: *const Self, value: types.ColorMix) Self {
     var n = self.*;
-    var v = n._visual orelse types.Visual{};
+    const v = n.editVisual();
     v.color_mix = value;
-    n._visual = v;
     return n;
 }
 

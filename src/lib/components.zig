@@ -20,6 +20,8 @@ const Draggable = @import("draggable.zig").Draggable;
 const Shadow = @import("Shadow.zig");
 const Accessibility = @import("accessibility.zig").Accessibility;
 const NodeTable = @import("node_table.zig").NodeTable;
+const Boxes = @import("boxes.zig");
+const Components = @This();
 
 /// Compile error unless `f` takes a `Vapor.Kit.ResizeEntry`.
 pub fn assertTakesResizeEntry(comptime f: anytype) void {
@@ -149,7 +151,7 @@ pub fn createNode(elem_decl: ElementDecl) *UINode {
 // Shared style-merge logic — compiled ONCE, not per generic instantiation
 // ============================================================
 
-fn mergeVisualFields(target: *types.Visual, source: types.Visual) void {
+fn mergeVisualFields(target: *types.Visual, source: *const types.Visual) void {
     if (source.background != null) target.background = source.background;
     if (source.fill != null) target.fill = source.fill;
     if (source.stroke != null) target.stroke = source.stroke;
@@ -171,114 +173,76 @@ fn mergeVisualFields(target: *types.Visual, source: types.Visual) void {
     if (source.text_shadow != null) target.text_shadow = source.text_shadow;
 }
 
-fn mergeHoverVisualFields(target: *types.Visual, source: types.Visual) void {
+fn mergeHoverVisualFields(target: *types.Visual, source: *const types.Visual) void {
     mergeVisualFields(target, source);
     if (source.animation != null) target.animation = source.animation;
     if (source.animation_name != null) target.animation_name = source.animation_name;
 }
 
-pub const StyleMergeParams = struct {
-    style_ptr: ?*const Vapor.Style,
-    pos: ?types.Position,
-    visual: ?types.Visual,
-    interactive: ?types.Interactive,
-    target_visual: ?types.Visual,
-    child_gap: ?u8,
-    transform_origin: ?types.TransformOrigin,
-    padding: ?types.Padding,
-    layout: ?types.Layout,
-    placement: ?types.AnchorPlacement,
-    margin: ?types.Margin,
-    size: ?types.Size,
-    transition: ?types.Transition,
-    flex_wrap: ?types.FlexWrap,
-    shrink: ?bool,
-    max_lines: ?u8,
-    direction: ?types.Direction,
-    list_style: ?types.ListStyle,
-    font_family: ?[]const u8,
-    scroll: ?types.Scroll,
-    show_scrollbar: ?bool,
-    flex_type: types.FlexType,
-    id: ?[]const u8,
-    class: ?[]const u8,
-    anchor: ?[]const u8,
-    edges: ?[]const u8,
-    aspect_ratio: ?types.AspectRatio,
-    include_extended: bool,
-    include_aspect_ratio: bool,
-    responsive: ?types.Responsive,
-};
+/// The builder's chained style over the one given to `.style`, if any.
+/// Overrides of a group both have are merged into the builder's box.
+pub fn resolveStyle(b: *const ComponentBuilder, include_extended: bool, include_aspect_ratio: bool) types.ResolvedStyle {
+    var s: types.ResolvedStyle = if (b._style) |base| .from(base) else .{};
+    if (s.position == null) s.position = b._pos;
 
-/// Builds the final `Style` from a base style and the builder's chained values.
-pub fn mergeStyles(p: StyleMergeParams) Style {
-    var s = if (p.style_ptr) |sp| sp.* else Style{};
-    if (s.position == null) s.position = p.pos;
-
-    if (s.visual != null and p.visual != null) {
-        var visual = s.visual.?;
-        mergeVisualFields(&visual, p.visual.?);
-        if (p.include_extended and p.edges != null) visual.edges = p.edges;
-        s.visual = visual;
-    } else if (p.visual) |v| {
-        s.visual = v;
-        if (p.include_extended) s.visual.?.edges = p.edges;
-    }
-
-    if (p.include_extended) {
-        if (s.interactive != null and p.interactive != null) {
-            const interactive = s.interactive.?;
-            const _interactive = p.interactive.?;
-            if (interactive.hover != null and _interactive.hover != null) {
-                var visual = interactive.hover.?;
-                mergeHoverVisualFields(&visual, _interactive.hover.?);
-                s.interactive.?.hover = visual;
-            } else if (_interactive.hover) |hover| {
-                s.interactive.?.hover = hover;
-            }
-            if (_interactive.focus_visible) |focus_visible| s.interactive.?.focus_visible = focus_visible;
-        } else if (p.interactive) |i| {
-            s.interactive = i;
+    if (b._visual) |own| {
+        if (s.visual) |base| {
+            var merged = base.*;
+            mergeVisualFields(&merged, own);
+            if (include_extended and b._edges != null) merged.edges = b._edges;
+            own.* = merged;
+        } else if (include_extended) {
+            own.edges = b._edges;
         }
-    } else {
-        if (s.interactive == null) s.interactive = p.interactive;
+        s.visual = own;
     }
 
-    s.target_visual = p.target_visual;
-    if (s.child_gap == null) s.child_gap = p.child_gap;
-    if (s.transform_origin == null) s.transform_origin = p.transform_origin;
-    if (s.padding == null) s.padding = p.padding;
-    if (s.flex_type == null) s.flex_type = p.flex_type;
-
-    if (s.layout != null) {
-        if (p.layout) |l| s.layout = l;
-    } else s.layout = p.layout;
-    if (s.placement != null) {
-        if (p.placement) |pl| s.placement = pl;
-    } else s.placement = p.placement;
-    if (s.margin == null) s.margin = p.margin;
-    if (s.size == null) s.size = p.size;
-    if (s.transition == null) s.transition = p.transition;
-    if (s.flex_wrap == null) s.flex_wrap = p.flex_wrap;
-    if (s.shrink == null) s.shrink = p.shrink;
-    if (s.max_lines == null) s.max_lines = p.max_lines;
-    if (p.direction) |d| s.direction = d;
-    if (s.list_style == null) s.list_style = p.list_style;
-    if (s.font_family == null) s.font_family = p.font_family;
-    if (s.scroll == null) s.scroll = p.scroll;
-    if (s.show_scrollbar == null) s.show_scrollbar = p.show_scrollbar;
-    if (p.include_aspect_ratio) {
-        if (s.aspect_ratio == null) s.aspect_ratio = p.aspect_ratio;
+    if (b._interactive) |own| {
+        if (s.interactive) |base| {
+            if (include_extended) {
+                var merged = base.*;
+                if (own.hover) |*hover| {
+                    if (merged.hover) |*target| mergeHoverVisualFields(target, hover) else merged.hover = hover.*;
+                }
+                if (own.focus_visible) |*focus_visible| merged.focus_visible = focus_visible.*;
+                own.* = merged;
+                s.interactive = own;
+            }
+        } else {
+            s.interactive = own;
+        }
     }
-    if (p.flex_type == .center) {
+
+    s.target_visual = b._target_visual;
+    if (s.child_gap == null) s.child_gap = b._child_gap;
+    if (s.transform_origin == null) s.transform_origin = b._transform_origin;
+    if (s.padding == null) s.padding = b._padding;
+    if (s.flex_type == null) s.flex_type = b._flex_type;
+    if (b._layout) |l| s.layout = l;
+    if (b._placement) |pl| s.placement = pl;
+    if (s.margin == null) s.margin = b._margin;
+    if (s.size == null) s.size = b._size;
+    if (s.transition == null) s.transition = b._transition;
+    if (s.flex_wrap == null) s.flex_wrap = b._flex_wrap;
+    if (s.shrink == null) s.shrink = b._shrink;
+    if (s.max_lines == null) s.max_lines = b._max_lines;
+    if (b._direction) |d| s.direction = d;
+    if (s.list_style == null) s.list_style = b._list_style;
+    if (s.font_family == null) s.font_family = b._font_family;
+    if (s.scroll == null) s.scroll = b._scroll;
+    if (s.show_scrollbar == null) s.show_scrollbar = b._show_scrollbar;
+    if (include_aspect_ratio) {
+        if (s.aspect_ratio == null) s.aspect_ratio = b._aspect_ratio;
+    }
+    if (b._flex_type == .center) {
         s.layout = .center;
-    } else if (p.flex_type == .stack) {
+    } else if (b._flex_type == .stack) {
         s.direction = .column;
     }
-    if (p.id) |_id| s.id = _id;
-    if (p.class) |_class| s.style_id = _class;
-    if (p.anchor) |_anchor| s.anchor = _anchor;
-    if (p.responsive) |_responsive| s.responsive = _responsive;
+    if (b._id) |id| s.id = id;
+    if (b._class) |class| s.style_id = class;
+    if (b._anchor) |anchor| s.anchor = anchor;
+    if (b._responsive) |responsive| s.responsive = responsive;
     return s;
 }
 
@@ -286,7 +250,7 @@ pub fn mergeStyles(p: StyleMergeParams) Style {
 /// while the text is unchanged.
 pub fn persistText(ui_node: ?*UINode, text_value: ?[]const u8) ?[]const u8 {
     const value = text_value orelse return null;
-    const uuid = hashKey(ui_node.?.uuid);
+    const uuid = ui_node.?.key;
     const slice: []const u8 = value;
     if (text_string_table.get(uuid)) |entry| {
         const old_string = entry.persisted;
@@ -315,7 +279,7 @@ pub const ComponentBuilder = struct {
     pub const _state_type: types.StateType = .pure;
 
     _target: ?[]const u8 = null,
-    _target_visual: ?types.Visual = null,
+    _target_visual: ?*types.Visual = null,
     _returns_close: bool = true,
     _level: ?u8 = null,
     _video: ?*const types.Video = null,
@@ -345,12 +309,12 @@ pub const ComponentBuilder = struct {
     _margin: ?types.Margin = null,
     _size: ?types.Size = null,
     _child_gap: ?u8 = null,
-    _visual: ?types.Visual = null,
-    _text_decoration: ?types.TextDecoration = null,
+    /// This and the other pointers to style groups are boxes; see boxes.zig.
+    _visual: ?*types.Visual = null,
     _flex_wrap: ?types.FlexWrap = null,
     _shrink: ?bool = null,
     _max_lines: ?u8 = null,
-    _interactive: ?types.Interactive = null,
+    _interactive: ?*types.Interactive = null,
     _transition: ?types.Transition = null,
     _direction: ?types.Direction = null,
     /// `_direction` is the element's own, for a direction in `.style` to replace.
@@ -366,7 +330,7 @@ pub const ComponentBuilder = struct {
     _anchor: ?[]const u8 = null,
     _aspect_ratio: ?types.AspectRatio = null,
     _persisted_text: bool = false,
-    _accessibility: ?Accessibility = null,
+    _accessibility: ?*Accessibility = null,
     _attributes: ?[]const types.Attribute = null,
     /// Set by `Collapse`: the wrapper that animates this content box open
     /// and closed, the box between them that clips it, and whether it is open.
@@ -375,7 +339,7 @@ pub const ComponentBuilder = struct {
     _collapse_open: bool = false,
     _column_count: ?u8 = null,
     _edges: ?[]const u8 = null,
-    _responsive: ?types.Responsive = null,
+    _responsive: ?*types.Responsive = null,
     _morph: bool = false,
 
     // --- Internal helpers ---
@@ -396,49 +360,55 @@ pub const ComponentBuilder = struct {
         return node;
     }
 
-    /// The builder's chained style values, for `mergeStyles`.
-    pub fn getStyleMergeParams(self: *const Self, include_extended: bool, include_aspect_ratio: bool) StyleMergeParams {
-        return .{
-            .style_ptr = self._style,
-            .pos = self._pos,
-            .visual = self._visual,
-            .interactive = self._interactive,
-            .target_visual = self._target_visual,
-            .child_gap = self._child_gap,
-            .transform_origin = self._transform_origin,
-            .padding = self._padding,
-            .layout = self._layout,
-            .placement = self._placement,
-            .margin = self._margin,
-            .size = self._size,
-            .transition = self._transition,
-            .flex_wrap = self._flex_wrap,
-            .shrink = self._shrink,
-            .max_lines = self._max_lines,
-            .direction = self._direction,
-            .list_style = self._list_style,
-            .font_family = self._font_family,
-            .scroll = self._scroll,
-            .show_scrollbar = self._show_scrollbar,
-            .flex_type = self._flex_type,
-            .id = self._id,
-            .class = self._class,
-            .anchor = self._anchor,
-            .edges = self._edges,
-            .aspect_ratio = self._aspect_ratio,
-            .include_extended = include_extended,
-            .include_aspect_ratio = include_aspect_ratio,
-            .responsive = self._responsive,
-        };
+    pub const resolveStyle = Components.resolveStyle;
+
+    /// The builder's own visual style, to set fields of.
+    pub fn editVisual(self: *Self) *types.Visual {
+        if (self._visual == null) self._visual = Boxes.visuals.take();
+        return self._visual.?;
+    }
+
+    /// The builder's own hover and focus styles.
+    pub fn editInteractive(self: *Self) *types.Interactive {
+        if (self._interactive == null) self._interactive = Boxes.interactives.take();
+        return self._interactive.?;
+    }
+
+    /// The builder's own hover style.
+    pub fn editHover(self: *Self) *types.Visual {
+        const interactive = self.editInteractive();
+        if (interactive.hover == null) interactive.hover = .{};
+        return &interactive.hover.?;
+    }
+
+    /// The builder's own overrides per screen size.
+    pub fn editResponsive(self: *Self) *types.Responsive {
+        if (self._responsive == null) self._responsive = Boxes.responsives.take();
+        return self._responsive.?;
+    }
+
+    /// The builder's own ARIA attributes.
+    pub fn editAccessibility(self: *Self) *Accessibility {
+        if (self._accessibility == null) self._accessibility = Boxes.accessibilities.take();
+        return self._accessibility.?;
+    }
+
+    /// Gives the builder's boxes back, once its node is configured.
+    pub fn putBoxes(self: *const Self) void {
+        if (self._visual) |box| Boxes.visuals.put(box);
+        if (self._target_visual) |box| Boxes.visuals.put(box);
+        if (self._interactive) |box| Boxes.interactives.put(box);
+        if (self._responsive) |box| Boxes.responsives.put(box);
+        if (self._accessibility) |box| Boxes.accessibilities.put(box);
     }
 
     /// The element declaration `end`/`children` configure the node with.
-    pub fn makeElemDecl(self: *const Self, text: ?[]const u8, mutable_style: *const Style, inline_style: ?[]const u8) Vapor.ElementDecl {
+    pub fn makeElemDecl(self: *const Self, text: ?[]const u8, resolved: *const types.ResolvedStyle, inline_style: ?[]const u8) Vapor.ElementDecl {
         return .{
             .state_type = _state_type,
             .elem_type = self._elem_type,
             .text = text,
-            .style = mutable_style,
+            .resolved_style = resolved,
             .href = self._href,
             .svg = self._svg,
             .alt = self._alt,
@@ -450,7 +420,7 @@ pub const ComponentBuilder = struct {
             .style_fields = self._style_fields,
             .hover_style_fields = self._hover_style_fields,
             .inlineStyle = inline_style,
-            .accessibility = self._accessibility,
+            .accessibility_ptr = self._accessibility,
             .attributes = self._attributes,
             .src = self._src,
             .morph = self._morph,

@@ -393,6 +393,51 @@ pub const Style = struct {
     }
 };
 
+/// An element's style as it is configured: a `Style` whose large groups are
+/// pointers, so building and passing one costs little for the elements that
+/// set none of them.
+pub const ResolvedStyle = struct {
+    id: ?[]const u8 = null,
+    style_id: ?[]const u8 = null,
+    position: ?types.Position = null,
+    direction: ?types.Direction = null,
+    size: ?types.Size = null,
+    aspect_ratio: ?types.AspectRatio = null,
+    padding: ?types.Padding = null,
+    margin: ?types.Margin = null,
+    visual: ?*const Visual = null,
+    target_visual: ?*const Visual = null,
+    scroll: ?types.Scroll = null,
+    layout: ?types.Layout = null,
+    placement: ?types.AnchorPlacement = null,
+    child_gap: ?u8 = null,
+    spacing: ?u8 = null,
+    font_family: ?[]const u8 = null,
+    flex_wrap: ?types.FlexWrap = null,
+    shrink: ?bool = null,
+    max_lines: ?u8 = null,
+    list_style: ?types.ListStyle = null,
+    transition: ?Transition = null,
+    show_scrollbar: ?bool = null,
+    interactive: ?*const Interactive = null,
+    transform_origin: ?types.TransformOrigin = null,
+    anchor: ?[]const u8 = null,
+    flex_type: ?types.FlexType = null,
+    responsive: ?*const types.Responsive = null,
+
+    /// `style` with pointers into it.
+    pub fn from(style: *const Style) ResolvedStyle {
+        var resolved: ResolvedStyle = .{};
+        inline for (@typeInfo(ResolvedStyle).@"struct".field_names) |name| {
+            const field = &@field(style, name);
+            @field(resolved, name) = if (@TypeOf(@field(resolved, name)) == @TypeOf(field.*))
+                field.*
+            else if (field.*) |*group| group else null;
+        }
+        return resolved;
+    }
+};
+
 pub const StyleFields = enum {
     background,
     border,

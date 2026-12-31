@@ -9,6 +9,7 @@ const Arena = std.heap.ArenaAllocator;
 const UINode = @import("UITree.zig").UINode;
 const Item = @import("UITree.zig").Item;
 const Vapor = @import("vapor.zig");
+const Boxes = @import("boxes.zig");
 
 // The FrameAllocator is a simple allocator that allocates memory per render cycle.
 // It is used to allocate memory for the render commands and the UI tree, text, and styles, etc.
@@ -125,6 +126,7 @@ backing_allocator: Allocator,
 
 /// The arenas over `backing_allocator`.
 pub fn init(backing_allocator: Allocator) FrameAllocator {
+    Boxes.generation +%= 1;
     return .{
         .persistent_arena = Arena.init(backing_allocator),
         .view_arena = Arena.init(backing_allocator),
@@ -174,6 +176,7 @@ pub fn frameAllocator(self: *FrameAllocator) Allocator {
 // Begin frame on the current route
 /// Starts a new frame on the current route.
 pub fn beginFrame(self: *FrameAllocator) void {
+    Boxes.generation +%= 1;
     if (self.current_route_arena) |route| {
         route.beginFrame();
     }

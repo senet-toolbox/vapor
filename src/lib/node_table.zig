@@ -1,11 +1,12 @@
-//! Tables of per-element data keyed by the element's hash (its ARIA
-//! attributes, its persisted text, its `Element` handle). Every render
+//! Tables of per-element data keyed by the element's key (its persisted
+//! text, its button's callback, its `Element` handle). Every render
 //! writes the entries of the elements it renders, so an entry no render has
 //! written lately belongs to an element that left the page. `prune` drops
 //! those after each render; without it the tables grew by one entry per
 //! element id ever shown.
 
 const std = @import("std");
+const HashedKeyMap = @import("abstractions.zig").HashedKeyMap;
 
 /// The current render, bumped by `beginRender`.
 pub var render: u32 = 0;
@@ -15,7 +16,7 @@ pub fn beginRender() void {
     render +%= 1;
 }
 
-/// A table of `V` per element hash whose entries are dropped once no render
+/// A table of `V` per element key whose entries are dropped once no render
 /// writes them.
 pub fn NodeTable(comptime V: type) type {
     return struct {
@@ -27,13 +28,13 @@ pub fn NodeTable(comptime V: type) type {
             last_render: u32,
         };
 
-        pub const KV = struct { key: u32, value: V };
+        pub const KV = struct { key: u64, value: V };
 
-        map: std.AutoHashMap(u32, Entry),
+        map: HashedKeyMap(u64, Entry),
 
         /// An empty table.
         pub fn init(allocator: std.mem.Allocator) Self {
-            return .{ .map = std.AutoHashMap(u32, Entry).init(allocator) };
+            return .{ .map = HashedKeyMap(u64, Entry).init(allocator) };
         }
 
         /// Frees the table, not the values.
@@ -42,18 +43,18 @@ pub fn NodeTable(comptime V: type) type {
         }
 
         /// Sets the entry for `key`, written by the current render.
-        pub fn put(self: *Self, key: u32, value: V) !void {
+        pub fn put(self: *Self, key: u64, value: V) !void {
             try self.map.put(key, .{ .value = value, .last_render = render });
         }
 
         /// The entry for `key`.
-        pub fn get(self: *const Self, key: u32) ?V {
+        pub fn get(self: *const Self, key: u64) ?V {
             const entry = self.map.get(key) orelse return null;
             return entry.value;
         }
 
         /// Removes the entry for `key` and returns it.
-        pub fn fetchRemove(self: *Self, key: u32) ?KV {
+        pub fn fetchRemove(self: *Self, key: u64) ?KV {
             const kv = self.map.fetchRemove(key) orelse return null;
             return .{ .key = kv.key, .value = kv.value.value };
         }
