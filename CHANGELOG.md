@@ -6,6 +6,12 @@ version and are listed with a migration note.
 
 ## [Unreleased]
 
+### Added
+
+- `-Dmac-sign=<certificate>`, in the build of every app with `addMacApp`: signs
+  the release `.app` with a "Developer ID Application" certificate, the way Apple
+  asks for before it approves an app for other Macs.
+
 ## [4.3.3] — 2026-12-30
 
 ### Fixed

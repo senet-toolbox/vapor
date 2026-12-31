@@ -1,20 +1,31 @@
 #!/bin/sh
 # Puts a Mac program into an .app. Run by addMacApp in build.zig:
 #   bundle.sh <program> <Info.plist> <out, ending in .app> <icon, .icns or .png, or "">
-#             [<name of a helper> <its program>]...
+#             <certificate to sign with, or "-"> [<name of a helper> <its program>]...
 set -eu
-program=$1 plist=$2 app=$3 icon=$4
-shift 4
+program=$1 plist=$2 app=$3 icon=$4 certificate=$5
+shift 5
 
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$program" "$app/Contents/MacOS/"
 cp "$plist" "$app/Contents/Info.plist"
 
-# Signed for this Mac only ("ad hoc"): Apple's chips run nothing unsigned.
+# With "-", signed for this Mac only ("ad hoc"): Apple's chips run nothing
+# unsigned. With a certificate, as Apple asks of an app it is to approve: the
+# time from its server, and the hardened runtime.
 sign() {
-    codesign --force --sign - "$1" 2>&1 | grep -v "replacing existing signature" >&2 || true
-    codesign --verify --strict "$1"
+    if [ "$certificate" = - ]; then set -- "$1"; else set -- "$1" --timestamp --options runtime; fi
+    target=$1
+    shift
+    # Its own exit code: the linker signed the program too, so a check after
+    # a signing that failed would pass.
+    if ! said=$(codesign --force "$@" --sign "$certificate" "$target" 2>&1); then
+        echo "$said" >&2
+        echo "addMacApp: could not sign $(basename "$target")" >&2
+        exit 1
+    fi
+    codesign --verify --strict "$target"
 }
 
 # What is inside has to be signed before the app is.

@@ -602,10 +602,15 @@ A release build also makes an app to open from Finder and keep in the Dock,
 ```
 
 `metal vapor release --mac`, or `zig build macos --release=safe`, makes it. It
-is not signed by a developer, so another Mac warns before it opens it, and it
 runs on the kind of Mac it was built on, with the same macOS or a newer one. What
 the app stored under `metal vapor run --mac` is not in it: that is a program of
 its own to macOS.
+
+Another Mac only opens it without a warning if a developer signed it and Apple
+approved it. metal does both, if this Mac has a "Developer ID Application"
+certificate; see "Mac apps" in metal's readme. Without metal,
+`zig build macos --release=safe "-Dmac-sign=Developer ID Application: …"` signs it,
+and `xcrun notarytool` and `xcrun stapler` are for the approval.
 
 `Vapor.redirect` to a path, a page load in a browser, starts the app over at that
 page, with nothing left in memory but what `Vapor.store` kept.

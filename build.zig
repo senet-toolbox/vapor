@@ -514,11 +514,15 @@ pub const MacApp = struct {
 ///       .optimize = optimize,
 ///   });
 ///
+/// `-Dmac-sign=<certificate>` signs the `.app` of `bundle` for other Macs, as
+/// `metal vapor release --mac` does.
+///
 /// On any other system the steps only say that they need a Mac, and this
 /// returns null.
 pub fn addMacApp(b: *std.Build, options: MacAppOptions) ?MacApp {
     const build_step = b.step("macos", "Build the app as a Mac program");
     const run_step = b.step("run-macos", "Run the app in a Mac window");
+    const certificate = b.option([]const u8, "mac-sign", "Sign the .app with this certificate, a \"Developer ID Application\" by its name or SHA-1, for other Macs");
     if (b.graph.host.result.os.tag != .macos) {
         const needs_mac = b.addFail("building the Mac app needs a Mac");
         build_step.dependOn(&needs_mac.step);
@@ -624,7 +628,7 @@ pub fn addMacApp(b: *std.Build, options: MacAppOptions) ?MacApp {
     build_step.dependOn(&install.step);
     run_step.dependOn(&b.addRunArtifact(exe).step);
     if (options.bundle) |bundle| if (optimize != .debug) {
-        build_step.dependOn(addMacBundle(b, dependency, exe, options.title orelse options.name, bundle));
+        build_step.dependOn(addMacBundle(b, dependency, exe, options.title orelse options.name, bundle, certificate));
     };
     return .{ .exe = exe, .app = app, .vapor = vapor, .dependency = dependency };
 }
@@ -635,6 +639,7 @@ fn addMacBundle(
     exe: *std.Build.Step.Compile,
     title: []const u8,
     bundle: MacBundle,
+    certificate: ?[]const u8,
 ) *std.Build.Step {
     const folder = b.fmt("{s}.app", .{title});
     // The app runs on what it was built for, and newer.
@@ -676,6 +681,7 @@ fn addMacBundle(
     make.addFileArg(plist);
     const made = make.addOutputDirectoryArg(folder);
     if (bundle.icon) |icon| make.addFileArg(icon) else make.addArg("");
+    make.addArg(certificate orelse "-");
     for (bundle.helpers) |helper| {
         make.addArg(helper.name);
         make.addFileArg(helper.program);
