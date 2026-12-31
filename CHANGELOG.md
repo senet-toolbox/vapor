@@ -6,6 +6,8 @@ version and are listed with a migration note.
 
 ## [Unreleased]
 
+## [4.4.0] — 2026-12-31
+
 ### Added
 
 - `-Dmac-sign=<certificate>`, in the build of every app with `addMacApp`: signs
