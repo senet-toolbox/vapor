@@ -6,6 +6,8 @@ version and are listed with a migration note.
 
 ## [Unreleased]
 
+## [4.5.0] — 2026-12-31
+
 ### Changed
 
 - Rendering is several times faster on large pages. On a board of 2,000 rows
