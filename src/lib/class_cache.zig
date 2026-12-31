@@ -74,11 +74,6 @@ pub const ClassCache = struct {
     render: u32 = 0,
     now_ms: f64 = 0,
     last_sweep_ms: f64 = 0,
-    /// The classes marked last, by the low bits of their hash: most elements
-    /// use the same few.
-    marked: [64]Marked = @splat(.{}),
-
-    const Marked = struct { epoch: u32 = 0, hash: Hash = 0, type: ClassType = .defined };
 
     /// An empty cache.
     pub fn init(class_cache: *Self, allocator: std.mem.Allocator) !void {
@@ -129,14 +124,11 @@ pub const ClassCache = struct {
 
     /// Records that the current render uses the generated class `hash`.
     pub fn markUsed(self: *Self, hash: Hash, class_type: ClassType) !void {
-        const last = &self.marked[hash % self.marked.len];
-        if (last.epoch == epoch and last.hash == hash and last.type == class_type) return;
         try self.map.put(hash, .{
             .type = class_type,
             .last_render = self.render,
             .last_seen_ms = self.now_ms,
         });
-        last.* = .{ .epoch = epoch, .hash = hash, .type = class_type };
     }
 
     /// The cached class attribute for `key`, marking it used by this render.

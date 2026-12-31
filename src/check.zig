@@ -36,6 +36,8 @@ const modules = .{
     @import("lib/boxes.zig"),
     @import("lib/bridge.zig"),
     @import("lib/CSSGenerator.zig"),
+    @import("lib/ChunkArena.zig"),
+    @import("lib/style_memo.zig"),
     @import("lib/class_cache.zig"),
     @import("lib/node_table.zig"),
     @import("lib/navigation.zig"),

@@ -344,6 +344,8 @@ test {
     _ = @import("lib/class_cache.zig");
     _ = @import("lib/node_table.zig");
     _ = @import("lib/key.zig");
+    _ = @import("lib/style_memo.zig");
+    _ = @import("lib/ChunkArena.zig");
     _ = Fetch;
     _ = @import("lib/storage.zig");
     _ = @import("lib/element.zig");

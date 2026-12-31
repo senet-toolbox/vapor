@@ -1,5 +1,7 @@
 // Global registry of all created DOM nodes
 export const domNodeRegistry = new Map(); // Maps: vNodeId -> domNode
+/** The `onDestroy` hook of each element that has one, by its id. */
+export const destroyHooks = new Map();
 export const eventHandlers = new Map(); // Maps: vNodeId -> domNode
 export const elementDimensions = new Map(); // Maps: vNodeId -> domNode
 export const moduleCache = new Map(); // Maps: path -> wasi_exports
@@ -9,8 +11,6 @@ export const afterHooksHandlers = new Map();
 export const beforeHooksHandlers = new Map();
 export let eventStorage = {};
 export let observedSections = new Map();
-export let loadedSections = new Set();
-export let pureNodeRegistry = new Map();
 export let hooksMounted = new Map();
 export let hooksCtxCreated = new Map();
 export let observers = new Map();

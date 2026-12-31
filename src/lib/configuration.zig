@@ -27,7 +27,7 @@ const StringTable = @import("string_table.zig").StringTable;
 
 const PackedFieldPtrs = @import("UITree.zig").PackedFieldPtrs;
 const Packer = @import("packer.zig");
-const class_cache = @import("class_cache.zig");
+const style_memo = @import("style_memo.zig");
 const buildClassString = @import("UITree.zig").buildClassString;
 const markStyleGroups = @import("UITree.zig").markStyleGroups;
 
@@ -36,27 +36,6 @@ const Accessibility = @import("accessibility.zig");
 const VisualModule = @import("configure/visual.zig");
 const configureVisual = VisualModule.configureVisual;
 pub const checkVisual = VisualModule.checkVisual;
-
-/// Where a style group's data is stored in the current render, for the
-/// elements that set nothing in it: they all have the same one, so only the
-/// first packs, hashes and looks it up.
-pub fn Default(comptime T: type) type {
-    return struct {
-        const Self = @This();
-
-        epoch: u32 = 0,
-        hash: u32 = 0,
-        ptr: ?*const T = null,
-
-        pub fn get(self: *const Self) ?*const T {
-            return if (self.epoch == class_cache.epoch) self.ptr else null;
-        }
-
-        pub fn set(self: *Self, hash: u32, ptr: *const T) void {
-            self.* = .{ .epoch = class_cache.epoch, .hash = hash, .ptr = ptr };
-        }
-    };
-}
 
 /// Stores `data` under `hash` in `cache`, reusing the existing slot or taking a
 /// new one from `pool`; returns the stored pointer.
@@ -108,6 +87,94 @@ fn resolvedStyle(elem_decl: ElemDecl, storage: *types.ResolvedStyle) ?*const typ
     if (elem_decl.resolved_style) |style| return style;
     storage.* = .from(elem_decl.style orelse return null);
     return storage;
+}
+
+/// Packs `style` for `node`, and gives it its class attribute and style hash.
+/// With `may_be_unstyled`, an element whose style is the empty one gets no
+/// class attribute.
+fn applyStyle(node: *UINode, style: *const types.ResolvedStyle, elem_decl: *const ElemDecl, may_be_unstyled: bool) void {
+    // One with an `.inlineStyle`, or configured before, has its hash started.
+    const key: ?u64 = if (node.style_hash == 0 and std.mem.allEqual(u32, &node.style_hashes, 0))
+        style_memo.keyOf(node, style, elem_decl, may_be_unstyled)
+    else
+        null;
+    if (key) |known| if (style_memo.get(known)) |result| {
+        node.packed_field_ptrs = result.packed_field_ptrs;
+        node.style_hashes = result.style_hashes;
+        node.style_hash = result.style_hash;
+        node.class = result.class;
+        if (elem_decl.animation_exit) |animation_exit| node.animation_exit = animation_exit;
+        if (style.visual) |visual| if (visual.background) |background| {
+            inherited_color = background;
+        };
+        return;
+    };
+    packStyle(node, style, elem_decl, may_be_unstyled);
+    if (key) |new| style_memo.put(new, .{
+        .packed_field_ptrs = node.packed_field_ptrs.?,
+        .style_hashes = node.style_hashes,
+        .style_hash = node.style_hash,
+        .class = node.class,
+    });
+}
+
+/// The sum of the group hashes of a style that sets nothing.
+const empty_style_hash = 2316552965;
+
+fn packStyle(node: *UINode, style: *const types.ResolvedStyle, elem_decl: *const ElemDecl, may_be_unstyled: bool) void {
+    node.packed_field_ptrs = PackedFieldPtrs{};
+
+    const hash_l = configureLayouts(node, style);
+    const hash_v = configureVisual(node, style);
+    var hash_tv: u32 = 0;
+    if (style.target_visual) |visual| {
+        target_packed_visual = .{};
+        checkVisual(visual, &target_packed_visual);
+        hash_tv = std.hash.XxHash32.hash(0, std.mem.asBytes(&target_packed_visual));
+    }
+    const hash_p = configurePositions(node, style);
+    const hash_mp = configureMarginsPaddings(node, style);
+    const hash_i = configureInteractive(node, style);
+    const hash_a = configureAnimations(node, elem_decl.*);
+    const hash_t = configureTransforms(node, style);
+    const hash_r = configureResponsive(node, style);
+
+    for ([_]u32{ hash_l, hash_p, hash_mp, hash_v, hash_a, hash_i, hash_t, hash_r, hash_tv }) |hash| node.style_hash +%= hash;
+
+    if (node.target) |target| {
+        const class = Vapor.frame.fmt("t_vis-{s}", .{target});
+        if (Vapor.class_cache.defineOnce(hashKey(class))) {
+            Vapor.generator.writeTargetStyle(node, hash_tv, &target_packed_visual);
+        }
+    }
+
+    // No style of its own and no `.class`: no class attribute. (The runtime
+    // reads none for a style hash of 0.)
+    if (may_be_unstyled and style.style_id == null and node.style_hash == empty_style_hash) {
+        markStyleGroups(&node.packed_field_ptrs.?, .{ 0, hash_l, hash_p, hash_mp, hash_v, hash_a, hash_i, hash_t, hash_r, hash_tv });
+        node.class = "";
+        node.style_hash = 0;
+        return;
+    }
+    const class_hash = buildClassString(
+        &node.packed_field_ptrs.?,
+        node,
+        hash_l,
+        hash_p,
+        hash_mp,
+        hash_v,
+        hash_a,
+        hash_i,
+        hash_t,
+        hash_r,
+        hash_tv,
+        style.style_id,
+        if (style.visual) |visual| visual.edges else null,
+    ) catch |err| blk: {
+        Vapor.report.err("Could not build class string {any}", .{err});
+        break :blk 0;
+    };
+    foldClass(node, class_hash);
 }
 
 /// Configures the node currently open in `ui_ctx` from `elem_decl`: assigns its
@@ -218,93 +285,8 @@ pub fn configure(ui_ctx: *UIContext, elem_decl: ElemDecl) *UINode {
     current_open.props_hash = current_open.finger_print;
     // current_open.finger_print +%= hashKey(current_open.uuid);
 
-    // this adds 60ms
-    if (style) |s| outer_style: {
-        var hash_l: u32 = 0;
-        var hash_v: u32 = 0;
-        var hash_p: u32 = 0;
-        var hash_mp: u32 = 0;
-        var hash_i: u32 = 0;
-        var hash_a: u32 = 0;
-        var hash_t: u32 = 0;
-        var hash_r: u32 = 0;
-        var hash_tv: u32 = 0;
-
-        current_open.packed_field_ptrs = PackedFieldPtrs{};
-
-        var additional_classes: ?[]const u8 = null;
-
-        if (s.visual) |visual| {
-            if (visual.edges) |e| {
-                additional_classes = e;
-            }
-        }
-
-        hash_l = configureLayouts(current_open, s);
-        hash_v = configureVisual(current_open, s);
-
-        if (s.target_visual) |visual| {
-            target_packed_visual = .{};
-            checkVisual(visual, &target_packed_visual);
-            hash_tv = std.hash.XxHash32.hash(0, std.mem.asBytes(&target_packed_visual));
-        }
-
-        hash_p = configurePositions(current_open, s);
-        hash_mp = configureMarginsPaddings(current_open, s);
-        hash_i = configureInteractive(current_open, s);
-        hash_a = configureAnimations(current_open, elem_decl);
-        hash_t = configureTransforms(current_open, s);
-        hash_r = configureResponsive(current_open, s);
-
-        // ** Packed Animations and Interactive **
-
-        current_open.style_hash +%= hash_l;
-        current_open.style_hash +%= hash_p;
-        current_open.style_hash +%= hash_mp;
-        current_open.style_hash +%= hash_v;
-        current_open.style_hash +%= hash_a;
-        current_open.style_hash +%= hash_i;
-        current_open.style_hash +%= hash_t;
-        current_open.style_hash +%= hash_r;
-        current_open.style_hash +%= hash_tv;
-
-        // This adds 40ms for 10000 rows
-        if (current_open.target) |target| {
-            const class = Vapor.frame.fmt("t_vis-{s}", .{target});
-            const new_class_hash = hashKey(class);
-            if (Vapor.class_cache.defineOnce(new_class_hash)) {
-                Vapor.generator.writeTargetStyle(current_open, hash_tv, &target_packed_visual);
-            }
-        }
-
-        // No style of its own and no `.class`: no class attribute. (The
-        // runtime reads none for a style hash of 0.)
-        if (s.style_id == null and 2316552965 == current_open.style_hash) {
-            markStyleGroups(&current_open.packed_field_ptrs.?, .{ 0, hash_l, hash_p, hash_mp, hash_v, hash_a, hash_i, hash_t, hash_r, hash_tv });
-            current_open.class = "";
-            current_open.style_hash = 0;
-            break :outer_style;
-        }
-        // This adds 2ms for 10000 nodes
-        const class_hash = buildClassString(
-            &current_open.packed_field_ptrs.?,
-            current_open,
-            hash_l,
-            hash_p,
-            hash_mp,
-            hash_v,
-            hash_a,
-            hash_i,
-            hash_t,
-            hash_r,
-            hash_tv,
-            s.style_id,
-            additional_classes,
-        ) catch |err| blk: {
-            Vapor.report.err("Could not build class string {any}", .{err});
-            break :blk 0;
-        };
-        foldClass(current_open, class_hash);
+    if (style) |s| {
+        applyStyle(current_open, s, &elem_decl, true);
         Vapor.generator.writeInheritedHover(current_open);
     }
 
@@ -506,84 +488,7 @@ pub fn configureByNode(ui_node: ?*UINode, elem_decl: ElemDecl) *UINode {
 
     current_open.props_hash = current_open.finger_print;
 
-    // this adds 60ms
-    var hash_l: u32 = 0;
-    var hash_v: u32 = 0;
-    var hash_p: u32 = 0;
-    var hash_mp: u32 = 0;
-    var hash_i: u32 = 0;
-    var hash_a: u32 = 0;
-    var hash_t: u32 = 0;
-    var hash_r: u32 = 0;
-    var hash_tv: u32 = 0;
-
-    current_open.packed_field_ptrs = PackedFieldPtrs{};
-
-    var additional_classes: ?[]const u8 = null;
-
-    if (style.visual) |visual| {
-        if (visual.edges) |e| {
-            additional_classes = e;
-        }
-    }
-
-    hash_l = configureLayouts(current_open, style);
-    hash_v = configureVisual(current_open, style);
-
-    if (style.target_visual) |visual| {
-        target_packed_visual = .{};
-        checkVisual(visual, &target_packed_visual);
-        hash_tv = std.hash.XxHash32.hash(0, std.mem.asBytes(&target_packed_visual));
-    }
-
-    hash_p = configurePositions(current_open, style);
-    hash_mp = configureMarginsPaddings(current_open, style);
-    hash_i = configureInteractive(current_open, style);
-    hash_a = configureAnimations(current_open, elem_decl);
-    hash_t = configureTransforms(current_open, style);
-    hash_r = configureResponsive(current_open, style);
-
-    // ** Packed Animations and Interactive **
-
-    current_open.style_hash +%= hash_l;
-    current_open.style_hash +%= hash_p;
-    current_open.style_hash +%= hash_mp;
-    current_open.style_hash +%= hash_v;
-    current_open.style_hash +%= hash_a;
-    current_open.style_hash +%= hash_i;
-    current_open.style_hash +%= hash_t;
-    current_open.style_hash +%= hash_r;
-    current_open.style_hash +%= hash_tv;
-
-    // This adds 40ms for 10000 rows
-    if (current_open.target) |target| {
-        const class = Vapor.frame.fmt("t_vis-{s}", .{target});
-        const new_class_hash = hashKey(class);
-        if (Vapor.class_cache.defineOnce(new_class_hash)) {
-            Vapor.generator.writeTargetStyle(current_open, hash_tv, &target_packed_visual);
-        }
-    }
-
-    // This adds 2ms for 10000 nodes
-    const class_hash = buildClassString(
-        &current_open.packed_field_ptrs.?,
-        current_open,
-        hash_l,
-        hash_p,
-        hash_mp,
-        hash_v,
-        hash_a,
-        hash_i,
-        hash_t,
-        hash_r,
-        hash_tv,
-        style.style_id,
-        additional_classes,
-    ) catch |err| blk: {
-        Vapor.report.err("Could not build class string {any}", .{err});
-        break :blk 0;
-    };
-    foldClass(current_open, class_hash);
+    applyStyle(current_open, style, &elem_decl, false);
     Vapor.generator.writeInheritedHover(current_open);
 
     current_open.state_type = elem_decl.state_type;

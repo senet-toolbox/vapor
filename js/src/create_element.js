@@ -1,6 +1,7 @@
 /** Building DOM elements from UINodes: per-type construction, link routing, listeners and accessibility. */
 import { debug } from "./debug.js";
 import { COMPONENT_TYPES } from "./traversal.js";
+import { hasAria, readAriaLabel, readAttributes } from "./memory_reader.js";
 import { safeUrl, setSafeHref } from "./url.js";
 import { DynamicStructReader } from "./env.js";
 import {
@@ -72,19 +73,17 @@ function createLinkElement(element, uinode) {
     uinode.hrefLen > 0 ? readWasmString(uinode.hrefPtr, uinode.hrefLen) : "";
   setSafeHref(element, href);
 
-  const label = wasmInstance.getAriaLabel(uinode.offset);
-  if (label) {
-    const length = wasmInstance.getAriaLabelLen();
-    element.ariaLabel = readWasmString(label, length);
-  }
+  const label = readAriaLabel(uinode.offset);
+  if (label !== null) element.ariaLabel = label;
 
   bindLinkRouting(element);
 
   return element;
 }
 
-function getTextData(route, id) {
+function getTextData(id) {
   if (text_data !== undefined) {
+    const route = currentPath === "/" ? "/root" : `/root${currentPath}`;
     if (text_data[route] === undefined) {
       return null;
     }
@@ -94,55 +93,10 @@ function getTextData(route, id) {
 }
 
 /**
- * Create an element based on its type
- * @param {Object} uinode - The render command
- * @returns {HTMLElement} - The created element
- */
-export function attachElementListeners(element, renderCmd) {
-  switch (renderCmd.elemType) {
-    case COMPONENT_TYPES.GRAPHIC:
-      const href = readWasmString(renderCmd.hrefPtr, renderCmd.hrefLen);
-      fetch(href)
-        .then((res) => res.text())
-        .then((text) => {
-          element.innerHTML = text.replace(/^\s+|\s+$/g, "");
-        })
-        .catch((err) => {
-          console.error("Fetch failed:", err);
-        });
-      break;
-
-    case COMPONENT_TYPES.VIDEO:
-      debug("Video");
-      const offset = wasmInstance.getVideo(renderCmd.nodePtr);
-      debug("Offset", offset);
-      if (offset === 0) break; // Use break, not return
-      const videoView = new DataView(wasmInstance.memory.buffer, offset);
-      const srcPtr = videoView.getUint32(0, true);
-      if (srcPtr) {
-        const srcLen = videoView.getUint32(4, true);
-        element.src = readWasmString(srcPtr, srcLen);
-      }
-      element.autoplay = videoView.getUint8(8) === 1;
-      break;
-
-    case COMPONENT_TYPES.LINK:
-      bindLinkRouting(element);
-      break;
-
-    default:
-      break;
-  }
-}
-
-/**
  * Apply accessibility attributes to an element
  * @param {HTMLElement} element
  * @param {number} offset - The node offset
  */
-// The accessibility attributes each element was last given, so ones a later
-// render leaves out (aria-disabled once it is false, say) can be removed.
-const appliedA11y = new WeakMap();
 const attributePattern = /(\S+)="([^"]*)"/g;
 
 /** Undoes the escaping vapor gives attribute values. */
@@ -155,19 +109,21 @@ function unescapeAttribute(value) {
     .replaceAll("&amp;", "&");
 }
 
+// `element.vaporAttributes` names the ones an element was last given, so ones
+// a later render leaves out (aria-disabled once it is false, say) can be
+// removed.
 export function applyAccessibility(element, offset, hasAccessibility = true, fresh = false) {
   // An element the runtime didn't give any may still carry some it never
   // recorded: its role and aria-* attributes came from accessibility too.
   const previous = fresh
-    ? []
-    : appliedA11y.get(element) ??
+    ? undefined
+    : element.vaporAttributes ??
       element.getAttributeNames().filter((n) => n === "role" || n.startsWith("aria-"));
   const current = [];
 
-  const ptr = hasAccessibility ? wasmInstance.getAccessibilityAttributes(offset) : 0;
-  const len = ptr === 0 ? 0 : wasmInstance.getAccessibilityAttributesLen();
-  if (len > 0) {
-    const attrString = readWasmString(ptr, len);
+  if (hasAccessibility && hasAria(offset)) {
+    const ptr = wasmInstance.getAccessibilityAttributes(offset);
+    const attrString = ptr === 0 ? "" : readWasmString(ptr, wasmInstance.getAccessibilityAttributesLen());
     // The string looks like: ' role="dialog" aria-label="Say &quot;hi&quot;"';
     // values are escaped as in HTML, so a quote can't end one early.
     attributePattern.lastIndex = 0;
@@ -176,13 +132,19 @@ export function applyAccessibility(element, offset, hasAccessibility = true, fre
       element.setAttribute(match[1], unescapeAttribute(match[2]));
       current.push(match[1]);
     }
+  } else if (hasAccessibility) {
+    readAttributes(offset, (name, value) => {
+      element.setAttribute(name, value);
+      current.push(name);
+    });
   }
 
-  for (const name of previous) {
-    if (!current.includes(name)) element.removeAttribute(name);
+  if (previous !== undefined) {
+    for (const name of previous) {
+      if (!current.includes(name)) element.removeAttribute(name);
+    }
   }
-  if (current.length > 0) appliedA11y.set(element, current);
-  else if (!fresh) appliedA11y.delete(element);
+  if (current.length > 0 || previous !== undefined) element.vaporAttributes = current;
 }
 
 /**
@@ -194,7 +156,6 @@ export function createElementByType(uinode) {
   let element;
   let text;
   let label;
-  let route = currentPath === "/" ? "/root" : `/root${currentPath}`;
 
   switch (uinode.elemType) {
     case COMPONENT_TYPES.TEXT:
@@ -245,7 +206,7 @@ export function createElementByType(uinode) {
     case COMPONENT_TYPES.HTML_TEXT:
       element = document.createElement("p");
       text =
-        getTextData(route, uinode.id) ??
+        getTextData(uinode.id) ??
         readWasmString(uinode.textPtr, uinode.textLen);
       element.innerHTML = text;
       break;
@@ -411,21 +372,15 @@ export function createElementByType(uinode) {
     case COMPONENT_TYPES.BUTTON_CYCLE:
       element = document.createElement("button");
       element.type = "button";
-      label = wasmInstance.getAriaLabel(uinode.offset);
-      if (label) {
-        const length = wasmInstance.getAriaLabelLen();
-        element.ariaLabel = readWasmString(label, length);
-      }
+      label = readAriaLabel(uinode.offset);
+      if (label !== null) element.ariaLabel = label;
       break;
 
     case COMPONENT_TYPES.BUTTON_CTX:
       element = document.createElement("button");
       element.type = "button";
-      label = wasmInstance.getAriaLabel(uinode.offset);
-      if (label) {
-        const length = wasmInstance.getAriaLabelLen();
-        element.ariaLabel = readWasmString(label, length);
-      }
+      label = readAriaLabel(uinode.offset);
+      if (label !== null) element.ariaLabel = label;
       break;
 
     case COMPONENT_TYPES.SUBMIT_BUTTON:
@@ -441,7 +396,7 @@ export function createElementByType(uinode) {
 
     case COMPONENT_TYPES.SVG:
       const svgString =
-        getTextData(route, uinode.id) ??
+        getTextData(uinode.id) ??
         readWasmString(uinode.textPtr, uinode.textLen);
       const cleanSvg = svgString.replace(/^\s+|\s+$/g, "");
       const parser = new DOMParser();
@@ -456,11 +411,8 @@ export function createElementByType(uinode) {
 
     case COMPONENT_TYPES.REDIRECT_LINK:
       element = document.createElement("a");
-      const aria_label = wasmInstance.getAriaLabel(uinode.offset);
-      if (aria_label) {
-        const length = wasmInstance.getAriaLabelLen();
-        element.ariaLabel = readWasmString(aria_label, length);
-      }
+      label = readAriaLabel(uinode.offset);
+      if (label !== null) element.ariaLabel = label;
 
       setSafeHref(element, readWasmString(uinode.hrefPtr, uinode.hrefLen));
       break;

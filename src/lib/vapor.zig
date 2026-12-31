@@ -1081,6 +1081,17 @@ pub var ui_node_layout_info = packed struct {
     layer_offset: u32,
     subtree_dirty_offset: u32,
     children_changed_offset: u32,
+    first_child_offset: u32,
+    next_sibling_offset: u32,
+    inline_style_offset: u32,
+    aria_label_offset: u32,
+    aria_offset: u32,
+    attributes_offset: u32,
+
+    // Within Attribute
+    attribute_size: u32,
+    attribute_name_offset: u32,
+    attribute_value_offset: u32,
 }{
     .ui_node_size = @sizeOf(UINode),
 
@@ -1106,6 +1117,16 @@ pub var ui_node_layout_info = packed struct {
     .layer_offset = @offsetOf(UINode, "layer"),
     .subtree_dirty_offset = @offsetOf(UINode, "subtree_dirty"),
     .children_changed_offset = @offsetOf(UINode, "children_changed"),
+    .first_child_offset = @offsetOf(UINode, "first_child"),
+    .next_sibling_offset = @offsetOf(UINode, "next_sibling"),
+    .inline_style_offset = @offsetOf(UINode, "inlineStyle"),
+    .aria_label_offset = @offsetOf(UINode, "aria_label"),
+    .aria_offset = @offsetOf(UINode, "aria"),
+    .attributes_offset = @offsetOf(UINode, "attributes"),
+
+    .attribute_size = @sizeOf(types.Attribute),
+    .attribute_name_offset = @offsetOf(types.Attribute, "name"),
+    .attribute_value_offset = @offsetOf(types.Attribute, "value"),
 };
 
 const HexModule = @import("hex.zig");

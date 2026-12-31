@@ -1,10 +1,5 @@
 /** Removing elements: exit animations, interval cleanup and registry teardown. */
-import {
-  domNodeRegistry,
-  eventHandlers,
-  loadedSections,
-  pureNodeRegistry,
-} from "./maps.js";
+import { destroyHooks, domNodeRegistry, eventHandlers } from "./maps.js";
 import { elementCache } from "./env.js";
 import { readWasmString, wasmInstance } from "./runtime.js";
 import { dropElementListeners } from "./env/events.js";
@@ -25,38 +20,43 @@ export function clearIntervalsForRoute(path) {
   }
 }
 
-export async function animateExit(el, index = -1, skipAnimation = false) {
-  if (!el || el.dataset.removing === "true") return;
-  el.dataset.removing = "true";
+/**
+ * Takes an element that left the tree out of the page, after its exit
+ * animation if it has one: `index` is its place in wasm's removal queue.
+ */
+export function removeElement(el, index) {
+  if (el.dataset.removing === "true") return;
 
   // Destroy hooks run now, while the closures wasm registered for them are
   // still alive; after an exit animation, later renders may have dropped them.
-  let leaving = withDescendants(el);
-  for (const element of leaving) runDestroyHook(element.id);
-
-  // Run exit animation on the ROOT element only
-  if (!skipAnimation && index > -1) {
-    const animPtr = wasmInstance.getRemovalAnimationPtr(index);
-    if (animPtr > 0) {
-      const animLen = wasmInstance.getRemovalAnimationLen(index);
-      const css = readWasmString(animPtr, animLen);
-      if (css) {
-        el.style.animation = css;
-        void el.offsetWidth;
-        await new Promise((resolve) => {
-          el.addEventListener("animationend", resolve, { once: true });
-          // Timeout fallback in case animation doesn't fire
-          setTimeout(resolve, 1000);
-        });
-        leaving = withDescendants(el);
-      }
-    }
+  const leaving = withDescendants(el);
+  if (destroyHooks.size > 0) {
+    for (const element of leaving) runDestroyHook(element.id);
   }
 
-  // Remove from DOM (children go with it)
-  el.remove();
+  const animPtr = wasmInstance.getRemovalAnimationPtr(index);
+  const css = animPtr === 0 ? "" : readWasmString(animPtr, wasmInstance.getRemovalAnimationLen(index));
+  if (css === "") {
+    el.remove();
+    leaving.forEach(forget);
+    return;
+  }
 
-  for (const element of leaving) cleanupRegistryEntry(element);
+  // Only the root of what leaves is animated.
+  el.dataset.removing = "true";
+  el.style.animation = css;
+  void el.offsetWidth;
+  let gone = false;
+  const finish = () => {
+    if (gone) return;
+    gone = true;
+    const left = withDescendants(el);
+    el.remove();
+    left.forEach(forget);
+  };
+  el.addEventListener("animationend", finish, { once: true });
+  // In case the animation doesn't run
+  setTimeout(finish, 1000);
 }
 
 /** `el` and the elements in it that have an id. */
@@ -86,29 +86,30 @@ export function runLeftPageDestroyHooks() {
 }
 
 function runDestroyHook(id) {
-  const entry = domNodeRegistry.get(id);
-  if (entry?.destroy_hash > 0 && !leftPageHooks.has(entry.destroy_hash)) {
-    wasmInstance.invokeHooksErasedCallback(entry.destroy_hash);
+  const hash = destroyHooks.get(id);
+  if (hash !== undefined && !leftPageHooks.has(hash)) {
+    wasmInstance.invokeHooksErasedCallback(hash);
   }
 }
 
-function cleanupRegistryEntry(element) {
+/** Drops what is recorded about an element that left the page. */
+function forget(element) {
   const id = element.id;
   const entry = domNodeRegistry.get(id);
   // An element that came back while this one's exit animation ran has the
   // same id, and everything recorded under it is the new one's.
-  if (entry && entry.domNode !== element) return;
+  if (entry !== undefined && entry.domNode !== element) return;
+  domNodeRegistry.delete(id);
+
+  // Few elements have any of these, and thousands can leave at once.
+  if (destroyHooks.size > 0) destroyHooks.delete(id);
+  if (elementCache.size > 0) elementCache.delete(id);
   dropElementListeners(id);
-  const eventData = eventHandlers.get(id);
-  if (eventData) {
+  const eventData = eventHandlers.size > 0 ? eventHandlers.get(id) : undefined;
+  if (eventData !== undefined) {
     for (const [eventType, handler] of Object.entries(eventData)) {
       element.removeEventListener(eventType, handler);
     }
     eventHandlers.delete(id);
   }
-
-  domNodeRegistry.delete(id);
-  pureNodeRegistry.delete(id);
-  loadedSections.delete(id);
-  elementCache.delete(id);
 }

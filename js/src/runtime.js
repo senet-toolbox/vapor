@@ -12,7 +12,6 @@ import {
   moduleRoutes,
   beforeHooksHandlers,
   observedSections,
-  loadedSections,
   afterHooksHandlers,
   eventStorage,
   eventHandlers,
@@ -21,25 +20,20 @@ import {
 import {
   COMPONENT_TYPES,
   traverseUINodes,
-  animateExit,
-  resetTimers,
+  removeElement,
   runLeftPageDestroyHooks,
 } from "./traversal.js";
 import { state, beginTraversal } from "./state.js";
 import { styleRuleCache } from "./styling.js";
 import { recordEvent, reportCrash } from "./reporter.js";
-import { readRenderCommand, readWasmString } from "./memory_reader.js";
+import { forgetAttributeNames, readNodeLayout, readWasmString } from "./memory_reader.js";
 export { checkMemoryGrowth } from "./memory_stats.js";
-export { readRenderCommand, childrenChanged, nodeChanged, readNodeId, readUINode, readWasmString } from "./memory_reader.js";
+export { readWasmString } from "./memory_reader.js";
 
 export let wasmInstance;
 export let rootNodeId = "root";
-export let layoutInfo;
-export let uiNodeLayoutInfo;
 
-let tree_node;
 
-let uiNodeLayoutInfoPtr;
 
 const mq = window.matchMedia("(max-width: 767px)");
 
@@ -249,122 +243,6 @@ export const allocString = (string) => {
 
 export let root;
 
-function setupLayoutInfo() {
-  // Set up listener for back/forward buttons
-  // Get the memory layout information
-  // So we grab the memory layout of each render command
-
-  // Corrected JavaScript code to read layout info
-  uiNodeLayoutInfoPtr = wasmInstance.allocateUINodeLayoutInfo();
-
-  uiNodeLayoutInfo = {
-    // Corresponds directly to the corrected Zig struct order
-    UINodeSize: new DataView(
-      wasmInstance.memory.buffer,
-      uiNodeLayoutInfoPtr + 0,
-      4,
-    ).getUint32(0, true),
-
-    // --- Direct offsets in RenderCommand ---
-    elemTypeOffset: new DataView(
-      wasmInstance.memory.buffer,
-      uiNodeLayoutInfoPtr + 4,
-      4,
-    ).getUint32(0, true),
-    textPtrOffset: new DataView(
-      wasmInstance.memory.buffer,
-      uiNodeLayoutInfoPtr + 8,
-      4,
-    ).getUint32(0, true),
-    hrefPtrOffset: new DataView(
-      wasmInstance.memory.buffer,
-      uiNodeLayoutInfoPtr + 12,
-      4,
-    ).getUint32(0, true),
-    idPtrOffset: new DataView(
-      wasmInstance.memory.buffer,
-      uiNodeLayoutInfoPtr + 16,
-      4,
-    ).getUint32(0, true),
-    indexOffset: new DataView(
-      wasmInstance.memory.buffer,
-      uiNodeLayoutInfoPtr + 20,
-      4,
-    ).getUint32(0, true),
-    classnamePtrOffset: new DataView(
-      wasmInstance.memory.buffer,
-      uiNodeLayoutInfoPtr + 24,
-      4,
-    ).getUint32(0, true),
-
-    hashOffset: new DataView(
-      wasmInstance.memory.buffer,
-      uiNodeLayoutInfoPtr + 28,
-      4,
-    ).getUint32(0, true),
-    styleChangedOffset: new DataView(
-      wasmInstance.memory.buffer,
-      uiNodeLayoutInfoPtr + 32,
-      4,
-    ).getUint32(0, true),
-    propsChangedOffset: new DataView(
-      wasmInstance.memory.buffer,
-      uiNodeLayoutInfoPtr + 36,
-      4,
-    ).getUint32(0, true),
-    dirtyOffset: new DataView(
-      wasmInstance.memory.buffer,
-      uiNodeLayoutInfoPtr + 40,
-      4,
-    ).getUint32(0, true),
-    hooksOffset: new DataView(
-      wasmInstance.memory.buffer,
-      uiNodeLayoutInfoPtr + 44,
-      4,
-    ).getUint32(0, true),
-    styleHashOffset: new DataView(
-      wasmInstance.memory.buffer,
-      uiNodeLayoutInfoPtr + 48,
-      4,
-    ).getUint32(0, true),
-    accessibilityOffset: new DataView(
-      wasmInstance.memory.buffer,
-      uiNodeLayoutInfoPtr + 52,
-      4,
-    ).getUint32(0, true),
-    onCallbacksOffset: new DataView(
-      wasmInstance.memory.buffer,
-      uiNodeLayoutInfoPtr + 56,
-      4,
-    ).getUint32(0, true),
-    hooksChangedOffset: new DataView(
-      wasmInstance.memory.buffer,
-      uiNodeLayoutInfoPtr + 60,
-      4,
-    ).getUint32(0, true),
-    morphOffset: new DataView(
-      wasmInstance.memory.buffer,
-      uiNodeLayoutInfoPtr + 64,
-      4,
-    ).getUint32(0, true),
-    layerOffset: new DataView(
-      wasmInstance.memory.buffer,
-      uiNodeLayoutInfoPtr + 68,
-      4,
-    ).getUint32(0, true),
-    subtreeDirtyOffset: new DataView(
-      wasmInstance.memory.buffer,
-      uiNodeLayoutInfoPtr + 72,
-      4,
-    ).getUint32(0, true),
-    childrenChangedOffset: new DataView(
-      wasmInstance.memory.buffer,
-      uiNodeLayoutInfoPtr + 76,
-      4,
-    ).getUint32(0, true),
-  };
-}
-
 function getSystemTheme() {
   return window.matchMedia("(prefers-color-scheme: dark)").matches
     ? "dark"
@@ -572,13 +450,13 @@ function setupWasiInstance() {
 
   const rootUINode = wasmInstance.getRenderUINodeRootPtr();
   beginTraversal(currentPath);
+  forgetAttributeNames();
   traverseUINodes(root, rootUINode);
   if (state.initial_render) {
     sweep();
   }
   state.initial_render = false;
   markReady();
-  removeInactiveNodes();
   wasmInstance.markCurrentTreeNotDirty();
   wasmInstance.resetRerender();
   // Element listeners (onEvent, onHover, onFocus, ...) attach here as well as
@@ -604,115 +482,6 @@ function setupWasiInstance() {
     });
   });
 
-}
-
-function readAllRenderCommands(baseOffset, count) {
-  const view = new DataView(wasmInstance.memory.buffer);
-
-  const commands = new Array(count);
-
-  for (let i = 0; i < count; i++) {
-    const offset = baseOffset + i * layoutInfo.renderCommandSize;
-
-    let css = "";
-    let keyFrames = "";
-    let styleId = "";
-    let id = "";
-    let btnId = 0;
-    let hoverCss = "";
-    let focusCss = "";
-    let focusWithinCss = "";
-    let tooltipCss = "";
-    let tooltipTitle = "";
-    let exitAnimationId = null;
-
-    const elemType = view.getUint8(offset + layoutInfo.elemTypeOffset);
-
-    const nodePtr = view.getUint32(offset + layoutInfo.nodePtrOffset, true);
-    const isDirty = wasmInstance.getDirtyValue(nodePtr);
-
-    // For text, you need to handle the string slice differently
-    const textPtr = view.getUint32(offset + layoutInfo.textPtrOffset, true);
-    const textLen = view.getUint32(offset + layoutInfo.textPtrOffset + 4, true);
-
-    const hrefPtr = view.getUint32(offset + layoutInfo.hrefPtrOffset, true);
-    const hrefLen = view.getUint32(offset + layoutInfo.hrefPtrOffset + 4, true);
-    const changedStyle = view.getUint8(
-      offset + layoutInfo.styleChangedOffset,
-      true,
-    );
-
-    const idPtr = view.getUint32(offset + layoutInfo.idPtrOffset, true);
-    const idLen = view.getUint32(offset + layoutInfo.idPtrOffset + 4, true);
-    id = idPtr ? readWasmString(idPtr, idLen) : "";
-    const hash = view.getUint32(offset + layoutInfo.hashOffset, true);
-    const index = view.getUint32(offset + layoutInfo.indexOffset, true);
-
-    let hooks = {};
-    if (isDirty) {
-      hooks = {
-        createdId: view.getUint32(offset + layoutInfo.hooksOffset, true),
-        mountedId: view.getUint32(offset + layoutInfo.hooksOffset + 4, true),
-        updatedId: view.getUint32(offset + layoutInfo.hooksOffset + 8, true),
-        destroyId: view.getUint32(offset + layoutInfo.hooksOffset + 12, true),
-      };
-
-      const classnamePtrOffset = layoutInfo.classnamePtrOffset;
-
-      // 2. Read the actual pointer value from the RenderCommand struct.
-      const classnamePtr = view.getUint32(offset + classnamePtrOffset, true);
-
-      // 3. If the pointer is not null, read the length and then the string.
-      if (classnamePtr) {
-        // The length is ALWAYS 4 bytes after the pointer for a slice.
-        const classnameLen = view.getUint32(
-          offset + classnamePtrOffset + 4,
-          true,
-        );
-
-        const classname = readWasmString(classnamePtr, classnameLen);
-        styleId = classname;
-      }
-    }
-
-    const stateType = view.getUint32(
-      offset + layoutInfo.renderTypeOffset,
-      true,
-    );
-
-    const props = {
-      css,
-      hoverCss,
-      focusCss,
-      focusWithinCss,
-      btnId,
-      keyFrames,
-      tooltipCss,
-      tooltipTitle,
-      textPtr,
-      textLen,
-      hrefPtr,
-      hrefLen,
-      // hasChildren,
-    };
-
-    commands[i] = {
-      elemType,
-      props,
-      id,
-      index,
-      hooks,
-      nodePtr,
-      exitAnimationId,
-      styleId,
-      hash,
-      isDirty,
-      stateType,
-      changedStyle,
-    };
-  }
-
-  return commands;
 }
 
 // The app's stylesheets, after any the page links.
@@ -756,47 +525,12 @@ export function rebuildCacheFromStylesheet() {
   }
 }
 
-const frag = document.createDocumentFragment();
-export let U8;
-export let U32;
 async function init() {
   root = document.getElementById("contents");
 
-  setupLayoutInfo();
+  readNodeLayout(wasmInstance.allocateUINodeLayoutInfo());
   setupWasiInstance();
 
-}
-
-export function loadSection(element) {
-  const id = element.id;
-  // if it does not include the id then we have already loaded this section
-  if (!observedSections.has(id)) {
-    return;
-  }
-  const section = observedSections.get(id);
-  wasmInstance.markUINodeTreeDirty(section.renderCmd.nodePtr);
-  traverse(element, true, section.treeNodePtr, layoutInfo);
-}
-export function handleIntersection() {
-  const options = {
-    root: null,
-    rootMargin: "0px", // Only 50px buffer at bottom
-    threshold: 0.1,
-  };
-  const observer = new IntersectionObserver((entries) => {
-    entries.forEach((entry) => {
-      if (entry.isIntersecting && !loadedSections.has(entry.target.id)) {
-        debug("Intersection", entry.target.id);
-        loadedSections.add(entry.target.id);
-        loadSection(entry.target);
-      }
-    });
-  }, options);
-
-  // Observe all <section> elements
-  document.querySelectorAll("section").forEach((section) => {
-    observer.observe(section);
-  });
 }
 
 let route_ptr = null;
@@ -820,7 +554,6 @@ export function requestRerender() {
 }
 
 export async function render() {
-  resetTimers();
   // Reset the flag since the scheduled render is now running.
   state.isRenderScheduled = false;
   state.isRenderPrompt = false;
@@ -853,27 +586,28 @@ export async function render() {
 
         const element = domNodeRegistry.get(id)?.domNode ?? document.getElementById(id);
         if (element?.isConnected) {
-          animateExit(element, i).catch((e) =>
-            console.error("Error destroying node:", e, element),
-          );
+          try {
+            removeElement(element, i);
+          } catch (e) {
+            console.error("Error destroying node:", e, element);
+          }
         }
       }
 
       wasmInstance.clearRemovalQueueRetainingCapacity();
 
       if (has_dirty) {
-        tree_node = wasmInstance.getRenderTreePtr();
         const rootUINode = wasmInstance.getRenderUINodeRootPtr();
 
       
         root = document.getElementById("contents");
         beginTraversal(currentPath);
+        forgetAttributeNames();
         traverseUINodes(root, rootUINode);
 
         state.initial_render = false;
         markReady();
-        removeInactiveNodes();
-        wasmInstance.markCurrentTreeNotDirty();
+              wasmInstance.markCurrentTreeNotDirty();
         wasmInstance.resetRerender();
         wasmInstance.registerAllListenerCallbacks();
 
@@ -913,49 +647,6 @@ function runLayoutCallbacks() {
     requestAnimationFrame(() => {
       wasmInstance.onLayoutCallback();
     });
-  });
-}
-
-function removeAnimatedNodeTree(el) {
-  for (const child of el.children) {
-    toRemove = removeByIdSwap(toRemove, child.id);
-    removeAnimatedNodeTree(child);
-  }
-}
-
-const removeByIdSwap = (arr, idToRemove) => {
-  const idx = arr.findIndex((item) => item.nodeId === idToRemove);
-  if (idx !== -1) {
-    // Move the last element into the “hole” and pop
-    arr[idx] = arr[arr.length - 1];
-    arr.pop();
-  }
-  return arr;
-};
-
-let toRemove = [];
-export function removeInactiveNodes() {
-  // Remove any nodes that aren't active in this render
-  toRemove = [];
-  // 3) schedule each’s exit animation
-  toRemove.forEach(({ node, nodeId }) => {
-    const el = node.domNode;
-    const exitClass = node.exitAnimationId;
-    if (exitClass) {
-      removeAnimatedNodeTree(el);
-      // listen → add class → on end remove
-      const onEnd = (e) => {
-        if (e.animationName === exitClass) {
-          el.removeEventListener("animationend", onEnd);
-          el.remove();
-        }
-      };
-      el.addEventListener("animationend", onEnd);
-      el.classList.add(exitClass);
-    } else {
-      // no animation, just yank it
-      el.remove();
-    }
   });
 }
 

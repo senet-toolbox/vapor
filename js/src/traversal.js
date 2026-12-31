@@ -3,41 +3,26 @@
  * removes DOM elements to match it.
  */
 import { debug } from "./debug.js";
-import { safeUrl, setSafeHref } from "./url.js";
+import { setSafeHref } from "./url.js";
+import { wasmInstance } from "./runtime.js";
 import {
-  wasmInstance,
-  readRenderCommand,
-  readUINode,
-  readNodeId,
-  nodeChanged,
   childrenChanged,
+  nodeChanged,
+  readAriaLabel,
+  readChildren,
+  readInlineStyle,
+  readNodeId,
+  readUINode,
   readWasmString,
-  rerenderRoute,
-  text_data,
-  currentPath,
-} from "./runtime.js";
+} from "./memory_reader.js";
 import { updateComponentStyle, setRuleStyle } from "./styling.js";
-import {
-  domNodeRegistry,
-  eventHandlers,
-  hooksCtxCreated,
-  hooksDestroyCtx,
-  hooksMounted,
-  hooksMountedCtx,
-  invokedHooks,
-  loadedSections,
-  observedSections,
-  pureNodeRegistry,
-} from "./maps.js";
+import { destroyHooks, domNodeRegistry, invokedHooks } from "./maps.js";
 import { state } from "./state.js";
-import { DynamicStructReader, elementCache } from "./env.js";
-import {
-  applyAccessibility,
-  createElementByType,
-} from "./create_element.js";
+import { DynamicStructReader } from "./env.js";
+import { applyAccessibility, createElementByType } from "./create_element.js";
 
-export { animateExit, clearIntervalsForRoute, runLeftPageDestroyHooks } from "./teardown.js";
-export { attachElementListeners, createElementByType } from "./create_element.js";
+export { removeElement, clearIntervalsForRoute, runLeftPageDestroyHooks } from "./teardown.js";
+export { createElementByType } from "./create_element.js";
 
 // Component type constants
 export const COMPONENT_TYPES = {
@@ -104,16 +89,6 @@ export const COMPONENT_TYPES = {
   FIELDSET: 60,
 };
 
-const STATE_TYPES = {
-  STATIC: 0,
-  PURE: 1,
-  DYNAMIC: 2,
-  GRAIN: 3,
-};
-
-export let tStyle = 0,
-  tRegistry = 0;
-
 /**
  * Setup element with common properties and register it
  * @param {HTMLElement} element - The element to set up
@@ -140,8 +115,7 @@ function removeStyleAttribute(element) {
 // is not written again, and an element vapor never gave one keeps whatever
 // the runtime set on it. Answers whether the node has one.
 function syncInlineStyle(element, uinode) {
-  const ptr = wasmInstance.getInlineStyle(uinode.offset);
-  const next = ptr !== 0 ? readWasmString(ptr, wasmInstance.getInlineStyleLen(uinode.offset)) : null;
+  const next = readInlineStyle(uinode.offset);
   if (next === null) {
     if (element.vaporInline !== undefined) {
       removeStyleAttribute(element);
@@ -170,8 +144,6 @@ export function setupElement(element, uinode) {
     updateComponentStyle(uinode.offset, uinode.styleId, "", element);
   }
 
-  // tStyle += performance.now() - s;
-
   // Register the element
 
   if (uinode.elemType === COMPONENT_TYPES.ICON) {
@@ -187,12 +159,11 @@ function register(element, uinode) {
   domNodeRegistry.set(uinode.id, {
     elementType: uinode.elemType,
     domNode: element,
-    exitAnimationId: uinode.exitAnimationId,
-    destroyId: uinode.hooks.destroyId > 0 ? uinode.hooks.destroyId : null,
     hash: uinode.hash,
     hashHigh: uinode.hashHigh,
-    destroy_hash: uinode.onCallbacks[2],
   });
+  if (uinode.onDestroy > 0) destroyHooks.set(uinode.id, uinode.onDestroy);
+  else if (destroyHooks.size > 0) destroyHooks.delete(uinode.id);
 }
 
 /**
@@ -297,8 +268,8 @@ export function updateElement(element, uinode, force = false) {
         uinode.elemType === COMPONENT_TYPES.REDIRECT_LINK) &&
       !element.hasAttribute("aria-label")
     ) {
-      const label = wasmInstance.getAriaLabel(uinode.offset);
-      if (label) element.ariaLabel = readWasmString(label, wasmInstance.getAriaLabelLen());
+      const label = readAriaLabel(uinode.offset);
+      if (label !== null) element.ariaLabel = label;
     }
   }
 
@@ -360,67 +331,6 @@ export function updateElement(element, uinode, force = false) {
     // Its classes are the same, but its inline style may not be.
     syncInlineStyle(element, uinode);
   }
-}
-
-/**
- * Traverse and render the component tree
- * @param {HTMLElement} parent - The parent element html element
- * @param {HTMLElement} tree_node - The current tree node  *UINode
- * @param {Object} layout - The layout information
- */
-export function generateSections(virtual, virtual_ptr, layout) {
-  if (!virtual) return;
-
-  const children_count = wasmInstance.getTreeNodeChildrenCount(virtual_ptr);
-
-  for (let i = 0; i < children_count; i++) {
-    const child_ptr = wasmInstance.getTreeNodeChild(virtual_ptr, i);
-    const rndcmd_ptr = wasmInstance.getRenderCommandPtr(child_ptr);
-    const renderCmd = readRenderCommand(rndcmd_ptr, layout);
-
-    if (renderCmd.elemType !== COMPONENT_TYPES.INTERSECTION) {
-      console.error(
-        "Virtualized element must contain only intersection elements",
-      );
-      return;
-    }
-
-    let element = createElementByType(renderCmd);
-
-    if (!element) continue; // Skip if element creation failed
-
-    // Set up the element
-    setupElement(element, renderCmd);
-
-    // Append to parent
-    virtual.appendChild(element);
-    observedSections.set(renderCmd.id, {
-      renderCmd,
-      treeNodePtr: child_ptr,
-    });
-  }
-}
-
-export let t1 = 0,
-  t2 = 0,
-  t3 = 0,
-  t4 = 0,
-  t5 = 0,
-  t6 = 0,
-  t7 = 0,
-  t8 = 0;
-
-export function resetTimers() {
-  t1 = 0;
-  t2 = 0;
-  t3 = 0;
-  t4 = 0;
-  t5 = 0;
-  t6 = 0;
-  t7 = 0;
-  t8 = 0;
-  tStyle = 0;
-  tRegistry = 0;
 }
 
 function invokeCallback(callback_hash) {
@@ -531,13 +441,9 @@ const waitingHooks = [];
 export function traverseUINodes(parent, parentUINode, fresh = false, detached = false) {
   if (!parent) return;
 
+  const pointers = readChildren(parentUINode);
+  if (pointers.length === 0) return;
   const checkPlaces = fresh || state.initial_render || childrenChanged(parentUINode);
-  const pointers = [];
-  let childPtr = wasmInstance.getUINodeFirstChild(parentUINode);
-  while (childPtr) {
-    pointers.push(childPtr);
-    childPtr = wasmInstance.getUINodeNextSibling(childPtr);
-  }
 
   // Last to first, so the sibling after an element is in place before it.
   // `placed` is the last one that has an element in `parent`.
@@ -559,9 +465,9 @@ export function traverseUINodes(parent, parentUINode, fresh = false, detached = 
       if (changed) traverseUINodes(element, pointer);
     } else {
       // The hooks changed: a new onMount to run, or the old one is gone (0).
-      if (uinode.hooksChanged && uinode.onCallbacks[0] > 0) {
+      if (uinode.hooksChanged && uinode.onMount > 0) {
         debug("Hooks Change", uinode.id, uinode.hooksChanged);
-        invokedHooks.set(uinode.onCallbacks[0], true);
+        invokedHooks.set(uinode.onMount, true);
       }
 
       const anchor = checkPlaces ? placed : getValidAnchor(parent, pointers, i + 1);
@@ -592,39 +498,17 @@ export function traverseUINodes(parent, parentUINode, fresh = false, detached = 
           traverseUINodes(element, pointer, true, true);
           placeElement(element, parent, anchor, uinode);
         }
-        if (uinode.onCallbacks[0] > 0) {
-          invokedHooks.set(uinode.onCallbacks[0], true);
+        if (uinode.onMount > 0) {
+          invokedHooks.set(uinode.onMount, true);
         }
       }
 
-      if (uinode.onCallbacks[1] !== 0) waitingHooks.push(uinode.onCallbacks[1]);
+      if (uinode.onUpdate !== 0) waitingHooks.push(uinode.onUpdate);
       if (!detached) {
         for (const hook of waitingHooks.splice(0)) invokeCallback(hook);
       }
     }
 
     if (element.parentNode === parent) placed = element;
-  }
-}
-
-export function traverseRemove(parent, tree_node, layout) {
-  debug("traverseRemove", parent, tree_node, layout);
-  if (!parent) return;
-
-  const children_count = wasmInstance.getTreeNodeChildrenCount(tree_node);
-
-  for (let i = 0; i < children_count; i++) {
-    const child_ptr = wasmInstance.getTreeNodeChild(tree_node, i);
-    const rndcmd_ptr = wasmInstance.getRenderCommandPtr(child_ptr);
-    const renderCmd = readRenderCommand(rndcmd_ptr, layout);
-
-    if (renderCmd.isDirty) {
-      const node = domNodeRegistry.get(renderCmd.id);
-      const el = node.domNode;
-      domNodeRegistry.delete(renderCmd.id);
-      pureNodeRegistry.delete(renderCmd.id);
-      el.replaceWith(...Array.from(el.childNodes));
-      wasmInstance.setDirtyToFalse(renderCmd.nodePtr);
-    }
   }
 }

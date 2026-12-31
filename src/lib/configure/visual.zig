@@ -114,27 +114,9 @@ fn configureLayers(visual: *const Vapor.Types.Visual, current_hash_v: u32) u32 {
     return hash_v;
 }
 
-/// The visual style of a button, a link and any other element that sets none.
-var default_visuals: [3]Configuration.Default(types.PackedVisual) = @splat(.{});
-
 /// Packs a node's visual style and returns its hash.
 pub fn configureVisual(ui_node: *UINode, style: *const types.ResolvedStyle) u32 {
     var hash_v: u32 = 0;
-    const default: ?*Configuration.Default(types.PackedVisual) =
-        if (style.visual == null and style.list_style == null and style.font_family == null and style.transition == null)
-            &default_visuals[
-                switch (ui_node.type) {
-                    .Button, .ButtonCycle, .CtxButton => 1,
-                    .Link, .RedirectLink => 2,
-                    else => 0,
-                }
-            ]
-        else
-            null;
-    if (default) |stored| if (stored.get()) |ptr| {
-        ui_node.packed_field_ptrs.?.visual_ptr = ptr;
-        return stored.hash;
-    };
     Configuration.packed_visual = .{};
     Configuration.packed_transition = .{};
 
@@ -216,7 +198,6 @@ pub fn configureVisual(ui_node: *UINode, style: *const types.ResolvedStyle) u32 
         &Packer.visuals_pool,
     )) |ptr| {
         ui_node.packed_field_ptrs.?.visual_ptr = ptr;
-        if (default) |stored| stored.set(hash_v, ptr);
     } else |err| {
         Vapor.report.err("style: could not cache, node renders without this group: {any}", .{err});
     }

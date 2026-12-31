@@ -60,6 +60,7 @@ function detachElementListener(id) {
  * is leaving the page, and lets wasm free their callbacks.
  */
 export function dropElementListeners(elementId) {
+  if (listenersByElement.size === 0) return;
   const ids = listenersByElement.get(elementId);
   if (!ids) return;
   for (const id of [...ids]) {

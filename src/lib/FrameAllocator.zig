@@ -6,6 +6,7 @@ const std = @import("std");
 const mem = std.mem;
 const Allocator = mem.Allocator;
 const Arena = std.heap.ArenaAllocator;
+const ChunkArena = @import("ChunkArena.zig");
 const UINode = @import("UITree.zig").UINode;
 const Item = @import("UITree.zig").Item;
 const Vapor = @import("vapor.zig");
@@ -28,8 +29,8 @@ pub const RouteFrameArena = struct {
     pub fn init(backing_allocator: Allocator) RouteFrameArena {
         return .{
             .frames = .{
-                .{ .arena = Arena.init(backing_allocator) },
-                .{ .arena = Arena.init(backing_allocator) },
+                .{ .arena = .init(backing_allocator) },
+                .{ .arena = .init(backing_allocator) },
             },
         };
     }
@@ -49,7 +50,7 @@ pub const RouteFrameArena = struct {
     /// memory stays valid for one more render.
     pub fn beginFrame(self: *RouteFrameArena) void {
         const next = (self.current_frame + 1) % 2;
-        _ = self.frames[next].arena.reset(.retain_capacity);
+        self.frames[next].arena.reset();
         self.frames[next].stats = .{};
         self.current_frame = next;
     }
@@ -77,9 +78,7 @@ pub const RouteFrameArena = struct {
 
     /// Bytes allocated in the current frame.
     pub fn queryBytesUsed(self: *RouteFrameArena) usize {
-        const current_frame = self.frames[self.current_frame];
-        const current_total = current_frame.arena.queryCapacity();
-        return current_total;
+        return self.frames[self.current_frame].arena.capacity();
     }
 
     /// This is now just a simple, fast create() from the arena
@@ -97,7 +96,7 @@ pub const RouteFrameArena = struct {
 };
 
 const FrameData = struct {
-    arena: Arena,
+    arena: ChunkArena,
     stats: Stats = .{},
 };
 

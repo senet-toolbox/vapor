@@ -6,6 +6,18 @@ version and are listed with a migration note.
 
 ## [Unreleased]
 
+### Changed
+
+- Rendering is faster again. On the board of 2,000 rows (20,000 elements):
+  - Moving or deleting a row takes 15-17 ms instead of 21-22 when the page is
+    styled with vapor's own styles, and 12-13 instead of 15-16 with a stylesheet.
+    A style is worked out once a render, however many elements have it.
+  - Adding 1,000 rows takes 59-66 ms instead of 66-82. The runtime reads elements
+    straight from memory, without a call into wasm for each part of them.
+- A large page needs less memory: 53 MB instead of 104 for 4,000 rows. Memory for
+  a render is taken in pieces that are kept, not in one block that is replaced by
+  one twice its size.
+
 ## [4.5.0] — 2026-12-31
 
 ### Changed
