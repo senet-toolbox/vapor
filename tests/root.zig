@@ -991,7 +991,8 @@ test "prerendered headings and list items are well-formed" {
     const after = std.mem.indexOf(u8, html, ">after<") orelse return error.MissingText;
     try std.testing.expect(close < after);
     try std.testing.expect(std.mem.indexOf(u8, html, "</h>") == null);
-    try std.testing.expect(std.mem.indexOf(u8, html, "\"\">") == null);
+    // An element without a class ends in `data-vp="">`, which is as it should be.
+    try std.testing.expectEqual(std.mem.count(u8, html, " data-vp=\"\">"), std.mem.count(u8, html, "\"\">"));
 }
 
 fn FormTablePage() void {

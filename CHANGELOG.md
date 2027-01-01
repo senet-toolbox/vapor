@@ -6,6 +6,8 @@ version and are listed with a migration note.
 
 ## [Unreleased]
 
+## [4.7.1] — 2027-01-01
+
 ### Fixed
 
 - In prerendered pages, a `Form`, `FieldSet`, `SubmitButton`, table, `Video` and
