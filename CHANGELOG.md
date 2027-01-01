@@ -6,6 +6,8 @@ version and are listed with a migration note.
 
 ## [Unreleased]
 
+## [4.5.1] — 2026-12-31
+
 ### Changed
 
 - Rendering is faster again. On the board of 2,000 rows (20,000 elements):
