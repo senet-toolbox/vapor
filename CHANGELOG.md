@@ -6,6 +6,8 @@ version and are listed with a migration note.
 
 ## [Unreleased]
 
+## [4.7.0] — 2027-01-01
+
 ### Changed
 
 - Calls chained on an element now override its `.style(...)` for everything, as
