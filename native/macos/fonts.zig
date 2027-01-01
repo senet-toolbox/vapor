@@ -28,17 +28,24 @@ const Face = struct {
 /// What was found for "family/weight", null for a family that is not there.
 var found: std.StringHashMapUnmanaged(?Face) = .empty;
 
-/// What the app calls a family whose files have another name.
-var renamed: std.StringHashMapUnmanaged([]const u8) = .empty;
+/// The families that the files of an app's family are in, by their own names.
+/// More than one when each weight says it is a family, such as "Barlow Light".
+var families: std.StringHashMapUnmanaged(std.ArrayList([]const u8)) = .empty;
 
-/// Has `find` take `family` for the one its files call `own`.
-pub fn rename(gpa: std.mem.Allocator, family: []const u8, own: []const u8) !void {
-    if (std.ascii.eqlIgnoreCase(family, own) or renamed.contains(family)) return;
+/// Has `find` look for `family` in the one its file calls `own` too.
+pub fn addFamily(gpa: std.mem.Allocator, family: []const u8, own: []const u8) !void {
+    const entry = try families.getOrPut(gpa, family);
+    if (!entry.found_existing) {
+        entry.value_ptr.* = .empty;
+        entry.key_ptr.* = gpa.dupe(u8, family) catch |err| {
+            families.removeByPtr(entry.key_ptr);
+            return err;
+        };
+    }
+    for (entry.value_ptr.items) |name| if (std.ascii.eqlIgnoreCase(name, own)) return;
     const name = try gpa.dupe(u8, own);
     errdefer gpa.free(name);
-    const key = try gpa.dupe(u8, family);
-    errdefer gpa.free(key);
-    try renamed.put(gpa, key, name);
+    try entry.value_ptr.append(gpa, name);
 }
 
 /// The weights the app gives its files, by their PostScript names. As in a
@@ -86,25 +93,33 @@ pub fn reset(gpa: std.mem.Allocator) void {
     }
     found.deinit(gpa);
     found = .empty;
-    var names = renamed.iterator();
-    while (names.next()) |entry| {
+    var lists = families.iterator();
+    while (lists.next()) |entry| {
         gpa.free(entry.key_ptr.*);
-        gpa.free(entry.value_ptr.*);
+        for (entry.value_ptr.items) |name| gpa.free(name);
+        entry.value_ptr.deinit(gpa);
     }
-    renamed.deinit(gpa);
+    families.deinit(gpa);
+    families = .empty;
     var faces = weights.keyIterator();
     while (faces.next()) |key| gpa.free(key.*);
     weights.deinit(gpa);
     weights = .empty;
-    renamed = .empty;
 }
 
 fn choose(family: []const u8, weight: u16, italic: bool) ?Face {
-    const manager = send(id, objc.class("NSFontManager"), "sharedFontManager", .{});
-    // For each: its name, its style, AppKit's weight, its traits.
-    const members = send(?id, manager, "availableMembersOfFontFamily:", .{objc.string(renamed.get(family) orelse family)}) orelse return null;
     var best: ?Face = null;
     var best_rank: u32 = std.math.maxInt(u32);
+    const names: []const []const u8 = if (families.get(family)) |own| own.items else &.{family};
+    for (names) |name| chooseFrom(name, weight, italic, &best, &best_rank);
+    return best;
+}
+
+/// Puts the best font of the family `name` in `best`, if it beats the one there.
+fn chooseFrom(family: []const u8, weight: u16, italic: bool, best: *?Face, best_rank: *u32) void {
+    const manager = send(id, objc.class("NSFontManager"), "sharedFontManager", .{});
+    // For each: its name, its style, AppKit's weight, its traits.
+    const members = send(?id, manager, "availableMembersOfFontFamily:", .{objc.string(family)}) orelse return;
     for (0..send(usize, members, "count", .{})) |i| {
         const member = at(members, i);
         const name = at(member, 0);
@@ -120,11 +135,10 @@ fn choose(family: []const u8, weight: u16, italic: bool) ?Face {
         var rank = distance(wanted, range);
         if ((traits & is_italic != 0) != italic) rank += 10_000;
         if (traits & has_other_width != 0) rank += 20_000;
-        if (rank >= best_rank) continue;
-        best_rank = rank;
-        best = .{ .name = name, .weight = if (range[0] < range[1]) std.math.clamp(wanted, range[0], range[1]) else null };
+        if (rank >= best_rank.*) continue;
+        best_rank.* = rank;
+        best.* = .{ .name = name, .weight = if (range[0] < range[1]) std.math.clamp(wanted, range[0], range[1]) else null };
     }
-    return best;
 }
 
 const is_italic: usize = 1 << 0;

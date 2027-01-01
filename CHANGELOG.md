@@ -21,6 +21,9 @@ version and are listed with a migration note.
 
 - `.hover` and `.focusVisible` on a `Text` whose `.style` also has an `.interactive`
   were ignored.
+- In a Mac window, `Vapor.setFonts` used one weight for all of a family whose files
+  each name a family of their own ("Barlow Light", "Barlow Medium"), as the files of
+  Google Fonts do.
 
 ## [4.6.0] — 2026-12-31
 

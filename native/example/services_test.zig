@@ -520,6 +520,8 @@ test "the app's font list" {
                     .{ .family = "Squares", .src = "/assets/squares.woff2" },
                     // The weights here count, not the 400 its file has.
                     .{ .family = "Squares", .src = "/assets/squares-other.woff2", .weight = 200 },
+                    // A file that says it is a family of its own.
+                    .{ .family = "Squares", .src = "/assets/squares-medium.woff2", .weight = 600 },
                 },
                 .body = "Squares, sans-serif",
                 .icons = "Squares",
@@ -530,6 +532,7 @@ test "the app's font list" {
             Vapor.Row().children({
                 Text("AAAA").id("body").font(20, null, null).end();
                 Text("AAAA").id("light").font(20, 100, null).end();
+                Text("AAAA").id("heavy").font(20, 700, null).end();
                 Vapor.Icon(.{ .letter = "\u{f425}" }).id("letter").font(20, null, .hex("#ff0000")).end();
                 Vapor.Box().id("red").size(.squarePx(10)).background(.hex("#ff0000")).children({});
             });
@@ -538,11 +541,13 @@ test "the app's font list" {
     try macos.start(.{ .init = S.start, .files = &.{
         .{ .path = "/assets/squares.woff2", .data = @embedFile("squares.woff2") },
         .{ .path = "/assets/squares-other.woff2", .data = @embedFile("squares-other.woff2") },
+        .{ .path = "/assets/squares-medium.woff2", .data = @embedFile("squares-medium.woff2") },
     } });
     defer macos.stop();
     // The file calls itself "Vapor Test Squares".
     try expectEqualStrings("VaporTestSquares-Regular", try ui.fontName("body"));
     try expectEqualStrings("VaporTestSquares-Other", try ui.fontName("light"));
+    try expectEqualStrings("VaporTestSquares-Medium", try ui.fontName("heavy"));
     try expectEqual(80, (try ui.frame("body")).w);
     try expectEqual(20, (try ui.frame("letter")).w);
     try expectColor("red", "letter", 0.5, 0.5);

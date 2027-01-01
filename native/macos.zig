@@ -415,7 +415,7 @@ fn addFonts(list: *const Vapor.lib.Fonts.Fonts) void {
             continue;
         };
         const own = services.addFont(file.data) orelse continue;
-        fonts.rename(gpa, font.family, own.family) catch {};
+        fonts.addFamily(gpa, font.family, own.family) catch {};
         if (font.max_weight == null) fonts.setWeight(gpa, own.face, font.weight) catch {};
     }
 }
