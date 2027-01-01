@@ -37,7 +37,7 @@ pub fn put(key: u64, result: Result) void {
 /// Stands for everything the style of `node` is worked out from: its `style`,
 /// and what is read from the element and its parent. Null for a style that
 /// also depends on the element before it.
-pub fn keyOf(node: *const UINode, style: *const types.ResolvedStyle, elem_decl: *const types.ElementDeclaration, may_be_unstyled: bool) ?u64 {
+pub fn keyOf(node: *const UINode, style: *const types.ResolvedStyle, elem_decl: *const types.ElementDeclaration) ?u64 {
     // `.colorMix` takes the last background there was, and `.hoverTarget`
     // writes a rule of its own.
     if (style.target_visual != null or node.target != null) return null;
@@ -53,7 +53,7 @@ pub fn keyOf(node: *const UINode, style: *const types.ResolvedStyle, elem_decl: 
     }
 
     var h: u64 = 0x9E3779B97F4A7C15;
-    h = mix(h, @as(u64, @backingInt(node.type)) << 1 | @intFromBool(may_be_unstyled));
+    h = mix(h, @backingInt(node.type));
     h = mix(h, @as(u64, @backingInt(node.direction)) << 1 | @intFromBool(node.text != null));
     if (node.parent) |parent| {
         h = mix(h, @backingInt(parent.direction));
@@ -151,7 +151,7 @@ test "a style's key says what the style says" {
     const base: types.Visual = .{ .font_size = 14, .background = .hex("#ff0000") };
     const of = struct {
         fn key(node: *const UINode, style: types.ResolvedStyle) ?u64 {
-            return keyOf(node, &style, &.{ .elem_type = node.type }, false);
+            return keyOf(node, &style, &.{ .elem_type = node.type });
         }
     }.key;
     const node: UINode = .{ .type = .Text };

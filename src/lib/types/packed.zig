@@ -43,6 +43,11 @@ pub const PackedLayout = packed struct {
     parent_direction: types.Direction = .row,
     column_count: u8 = 0,
     column_spacing: f32 = 0,
+    /// The display, and the direction that comes with it, are vapor's default
+    /// on an element with a `.class`, which may set its own: see
+    /// `style_compiler.beginYielding`.
+    yields_display: bool = false,
+    yields_direction: bool = false,
 };
 
 pub const PackedPosition = packed struct {
@@ -61,6 +66,9 @@ pub const PackedPosition = packed struct {
 pub const PackedMarginsPaddings = packed struct {
     padding: types.Padding = .{},
     margin: types.Margin = .{},
+    /// As in `PackedLayout`.
+    yields_padding: bool = false,
+    yields_margin: bool = false,
 };
 
 pub const PackedGrid = packed struct {
@@ -208,6 +216,10 @@ pub const PackedVisual = packed struct {
     new_shadow: u32 = 0, // Replaces ptr + len
     edges_handle: u32 = StringTable.null_handle, // Replaces ptr + len
     color_mix: types.PackedColorMix = .{},
+    /// As in `PackedLayout`.
+    yields_background: bool = false,
+    yields_border_width: bool = false,
+    yields_text_decoration: bool = false,
 };
 
 /// Each part is empty unless its `has_` flag is set. They are never

@@ -6,6 +6,21 @@ version and are listed with a migration note.
 
 ## [Unreleased]
 
+### Changed
+
+- On an element with a `.class`, your class's own rules now override vapor's
+  defaults: `display: flex` on a box, no padding or margin, and a button without
+  background or border. Generated rules used to win over them, so a class could
+  not give a box padding. What the element sets itself (`.padding(...)`) still wins
+  over the class. If a class has rules that had no effect until now, they take
+  effect.
+
+### Fixed
+
+- `Vapor.arena(.frame)` and `Vapor.frame` work in the app's `init`, before its first
+  `Vapor.Page`. An app that parsed what it had saved there crashed for everyone who
+  came back ("No route set").
+
 ## [4.5.1] — 2026-12-31
 
 ### Changed

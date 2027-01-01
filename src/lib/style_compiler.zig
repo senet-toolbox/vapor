@@ -138,11 +138,37 @@ pub fn writeStyleField(field: Types.StyleFields, visual: *const Types.PackedVisu
     }
 }
 
+/// Starts the declarations, inside a generated class's rule, that vapor only
+/// makes by default and an app's own `.class` rule may override. Generated
+/// rules come after the app's stylesheets, so they win over an app's class,
+/// which has the same specificity; these have less than any class. They keep
+/// that of four element names, so a page's `button { }` or `* { }` is still
+/// overridden, as it is on an element without a class.
+fn beginYielding(writer: *Writer) void {
+    writer.write(":where(&):not(v v v v) {\n") catch {};
+}
+
+fn endYielding(writer: *Writer) void {
+    writer.write("}\n") catch {};
+}
+
 /// Writes a node's packed visual style as CSS declarations.
 pub fn generateVisual(visual: *const Types.PackedVisual, writer: writer_t) void {
+    const has_background = visual.background.has_color or visual.background.has_token;
+    const yields_background = has_background and visual.yields_background;
+    const yields_border_width = visual.has_border_thickness and visual.yields_border_width;
+    const yields_text_decoration = visual.text_decoration.type != .default and visual.yields_text_decoration;
+    if (yields_background or yields_border_width or yields_text_decoration) {
+        beginYielding(writer);
+        if (yields_background) writePropValue("background-color", .{ .tag = .color, .data = .{ .color = visual.background } }, writer);
+        if (yields_border_width) writePropValue("border-width", .{ .tag = .border, .data = .{ .border = visual.border_thickness } }, writer);
+        if (yields_text_decoration) writePropValue("text-decoration", .{ .tag = .text_decoration, .data = .{ .text_decoration = visual.text_decoration } }, writer);
+        endYielding(writer);
+    }
+
     // Color color
-    if (visual.background.has_color or visual.background.has_token) {
-        writePropValue("background-color", .{ .tag = .color, .data = .{ .color = visual.background } }, writer);
+    if (has_background) {
+        if (!yields_background) writePropValue("background-color", .{ .tag = .color, .data = .{ .color = visual.background } }, writer);
     } else if (visual.background_layers.len > 0) {
         writePropValue("background", .{ .tag = .background_layers, .data = .{ .background_layers = visual.background_layers } }, writer);
     }
@@ -217,7 +243,7 @@ pub fn generateVisual(visual: *const Types.PackedVisual, writer: writer_t) void 
         writePropValue("font-style", .{ .tag = .font_style, .data = .{ .font_style = visual.font_style } }, writer);
     }
 
-    if (visual.has_border_thickness) {
+    if (visual.has_border_thickness and !yields_border_width) {
         const border_thickness = visual.border_thickness;
         writePropValue("border-width", .{ .tag = .border, .data = .{ .border = border_thickness } }, writer);
     }
@@ -296,7 +322,7 @@ pub fn generateVisual(visual: *const Types.PackedVisual, writer: writer_t) void 
     }
 
     // Text-Deco
-    if (visual.text_decoration.type != .default) {
+    if (visual.text_decoration.type != .default and !yields_text_decoration) {
         writePropValue("text-decoration", .{ .tag = .text_decoration, .data = .{ .text_decoration = visual.text_decoration } }, writer);
     }
 
@@ -416,8 +442,12 @@ pub fn generateLayout(layout_ptr: *const Types.PackedLayout, writer: *Writer) vo
         writer.writeU8Num(layout_ptr.max_lines) catch {};
         writer.write(";\n") catch {};
     } else if (layout_ptr.flex != .default) {
+        const yields_direction = layout_ptr.yields_direction;
+        if (layout_ptr.yields_display) beginYielding(writer);
         writePropValue("display", .{ .tag = .flex_type, .data = .{ .flex_type = layout_ptr.flex } }, writer);
-        writePropValue("flex-direction", .{ .tag = .direction, .data = .{ .direction = direction } }, writer);
+        if (yields_direction) writePropValue("flex-direction", .{ .tag = .direction, .data = .{ .direction = direction } }, writer);
+        if (layout_ptr.yields_display) endYielding(writer);
+        if (!yields_direction) writePropValue("flex-direction", .{ .tag = .direction, .data = .{ .direction = direction } }, writer);
     }
     if (layout.x != .none and layout.y != .none) {
         if (direction == .row) {
@@ -702,8 +732,18 @@ pub fn generatePositions(position: *const Types.PackedPosition, writer: *Writer)
 
 /// Writes a node's padding and margin.
 pub fn generateMarginsPadding(margin_paddings_ptr: *const Types.PackedMarginsPaddings, writer: *Writer) void {
-    writePropValue("padding", .{ .tag = .padding, .data = .{ .padding = margin_paddings_ptr.padding } }, writer);
-    writePropValue("margin", .{ .tag = .margin, .data = .{ .margin = margin_paddings_ptr.margin } }, writer);
+    const padding = margin_paddings_ptr.padding;
+    const margin = margin_paddings_ptr.margin;
+    const yields_padding = margin_paddings_ptr.yields_padding;
+    const yields_margin = margin_paddings_ptr.yields_margin;
+    if (yields_padding or yields_margin) {
+        beginYielding(writer);
+        if (yields_padding) writePropValue("padding", .{ .tag = .padding, .data = .{ .padding = padding } }, writer);
+        if (yields_margin) writePropValue("margin", .{ .tag = .margin, .data = .{ .margin = margin } }, writer);
+        endYielding(writer);
+    }
+    if (!yields_padding) writePropValue("padding", .{ .tag = .padding, .data = .{ .padding = padding } }, writer);
+    if (!yields_margin) writePropValue("margin", .{ .tag = .margin, .data = .{ .margin = margin } }, writer);
 }
 
 /// Writes a node's animation declarations.

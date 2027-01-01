@@ -119,6 +119,11 @@ persistent_arena: Arena,
 /// leaves that page.
 view_arena: Arena,
 scratch_arena: Arena,
+/// `.frame` memory from before the first render, when no page has any: an app
+/// reading what it saved in its `init`. As long-lived as any frame's: it is
+/// there for the render that follows and freed by the one after.
+start_arena: Arena,
+rendered: bool = false,
 // Pointer to current route's frame arena
 current_route_arena: ?*RouteFrameArena = null,
 backing_allocator: Allocator,
@@ -130,6 +135,7 @@ pub fn init(backing_allocator: Allocator) FrameAllocator {
         .persistent_arena = Arena.init(backing_allocator),
         .view_arena = Arena.init(backing_allocator),
         .scratch_arena = Arena.init(backing_allocator),
+        .start_arena = Arena.init(backing_allocator),
         .backing_allocator = backing_allocator,
     };
 }
@@ -139,6 +145,7 @@ pub fn deinit(self: *FrameAllocator) void {
     self.persistent_arena.deinit();
     self.view_arena.deinit();
     self.scratch_arena.deinit();
+    self.start_arena.deinit();
     // Note: route arenas are owned by the radix tree, not us
 }
 
@@ -162,20 +169,17 @@ pub fn setCurrentRoute(self: *FrameAllocator, route_arena: *RouteFrameArena) voi
 }
 
 // Get the current route's frame allocator
-/// The current route's frame arena; panics before any page is registered.
+/// The current route's frame arena, or before the first render the one for it.
 pub fn frameAllocator(self: *FrameAllocator) Allocator {
-    if (self.current_route_arena) |route| {
-        return route.allocator();
-    }
-    // Vapor.report.err("Cannot access the frame allocator, first create the Route via Page() then proceed with initliazation", .{});
-    // return self.persistentAllocator();
-    @panic("No route set - call setCurrentRoute first");
+    return if (self.current_route_arena) |route| route.allocator() else self.start_arena.allocator();
 }
 
 // Begin frame on the current route
 /// Starts a new frame on the current route.
 pub fn beginFrame(self: *FrameAllocator) void {
     Boxes.generation +%= 1;
+    if (self.rendered) _ = self.start_arena.reset(.free_all);
+    self.rendered = true;
     if (self.current_route_arena) |route| {
         route.beginFrame();
     }
@@ -260,3 +264,19 @@ pub fn printPrevStats(_: *FrameAllocator) void {}
 
 /// Does nothing.
 pub fn printStats(_: *FrameAllocator) void {}
+
+test "frame memory from before the first render outlives that render only" {
+    var frames: FrameAllocator = .init(std.testing.allocator);
+    defer frames.deinit();
+
+    const saved = try frames.frameAllocator().dupe(u8, "read in init");
+    var route: RouteFrameArena = .init(std.testing.allocator);
+    defer route.deinit();
+    frames.setCurrentRoute(&route);
+    frames.beginFrame();
+    _ = try frames.frameAllocator().alloc(u8, 100);
+    try std.testing.expectEqualStrings("read in init", saved);
+
+    frames.beginFrame();
+    try std.testing.expectEqual(0, frames.start_arena.queryCapacity());
+}

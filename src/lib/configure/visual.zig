@@ -141,6 +141,13 @@ pub fn configureVisual(ui_node: *UINode, style: *const types.ResolvedStyle) u32 
         }
     }
 
+    if (style.style_id != null) {
+        const own: types.Visual = if (style.visual) |visual| visual.* else .{};
+        Configuration.packed_visual.yields_background = own.background == null;
+        Configuration.packed_visual.yields_border_width = own.border == null or own.border.?.thickness == null;
+        Configuration.packed_visual.yields_text_decoration = own.text_decoration == null;
+    }
+
     if (style.list_style) |list_style| Configuration.packed_visual.list_style = list_style;
 
     hash_v = std.hash.XxHash32.hash(0, std.mem.asBytes(&Configuration.packed_visual));

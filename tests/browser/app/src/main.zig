@@ -24,6 +24,7 @@ pub export fn init() void {
     });
     // The test server records what is posted here.
     Vapor.reportErrors(.{ .url = "/errors/report", .release = "browser-test", .environment = "test" });
+    loadSaved();
     Vapor.Page(.{ .route = "/" }, home, null);
     Vapor.Page(.{ .route = "/crash" }, crashPage, null);
     Vapor.Page(.{ .route = "/list" }, list, null);
@@ -74,7 +75,6 @@ pub export fn init() void {
     Vapor.Page(.{ .route = "/signin" }, signInPage, null);
     Vapor.Page(.{ .route = "/auth/callback" }, callbackPage, null);
     Vapor.Page(.{ .route = "/error" }, notFound, null);
-    // After the pages: it formats into the frame arena, which needs a route.
     // The backend is this origin, where the test server answers the code
     // exchange.
     KeyStone.init(.{ .clients = .{ .google = .{ .client_id = "test-client" } }, .backend_url = "" });
@@ -281,6 +281,20 @@ fn classesPage() void {
         Box().id("multi").class("multi-a multi-b").width(.px(44)).height(.px(4)).end();
         // A class on an element with only the default style.
         Box().id("bare").class("only-class").end();
+        // The app's rules for these are in the test.
+        Box().id("app-box").class("app-box").children({
+            Button(growBar, .{}).id("app-button").class("app-button").children({
+                Text("Styled").id("app-text").class("app-text").end();
+            });
+        });
+        Box().id("app-box-own").class("app-box").layout(.center).padding(.all(5)).margin(.all(6)).end();
+        Button(growBar, .{}).id("app-button-own").class("app-button").background(.hex("#00ff00")).border(.{ .thickness = .all(1) }).children({
+            Text("Own").end();
+        });
+        Vapor.Stack().id("app-stack").class("app-box").end();
+        Button(growBar, .{}).id("plain-button").children({
+            Text("Plain").end();
+        });
         // A child's .inheritHover follows its parent's hover, by their classes.
         Box().id("ih-parent")
             .class("ih-parent")
@@ -707,6 +721,19 @@ fn saveValues() void {
     Vapor.store("int", @as(u32, 42));
     Vapor.store("float", @as(f32, 2.5));
     Vapor.store("text", @as([]const u8, "zig"));
+    Vapor.store("list", "[1,2,39]");
+}
+
+// What an app does with its data as it starts: there is no page yet, and so
+// none whose memory `.frame` could be.
+var saved_sum: ?u32 = null;
+
+fn loadSaved() void {
+    const text = Vapor.load([]const u8, "list") orelse return;
+    const saved = std.json.parseFromSliceLeaky([]const u32, Vapor.arena(.frame), text, .{}) catch return;
+    var sum: u32 = 0;
+    for (saved) |n| sum += n;
+    saved_sum = sum;
 }
 
 fn storagePage() void {
@@ -719,6 +746,7 @@ fn storagePage() void {
             Vapor.load(f32, "float"),
             Vapor.load([]const u8, "text"),
         }).id("stored").end();
+        TextFmt("at the start: {?d}", .{saved_sum}).id("saved-sum").end();
     });
 }
 

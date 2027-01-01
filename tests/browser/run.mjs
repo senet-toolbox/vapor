@@ -1204,6 +1204,37 @@ const tests = {
     await p.click("save");
     // Values are read during render; the click triggers one.
     await p.waitForText("stored", "int=42 float=2.5 text=zig");
+    // Read in the app's init, before it has a page: on a first visit there is
+    // nothing, and on the next it must not crash.
+    await p.waitForText("saved-sum", "at the start: null");
+    await p.goto("/storage");
+    await p.waitForText("saved-sum", "at the start: 42");
+  },
+
+  async "an app's own classes override vapor's defaults, not what the element sets"(p) {
+    await p.goto("/classes");
+    await p.waitFor(`!!document.getElementById("app-box")`, "classes page");
+    await p.evaluate(`{
+      const style = document.createElement("style");
+      style.textContent = \`
+        button { padding: 9px; border-width: 7px; }
+        div { padding: 9px; display: block; }
+        .app-box { display: grid; padding: 12px; margin: 3px; flex-direction: row-reverse; }
+        .app-button { background-color: rgb(1, 2, 3); border: 2px solid red; padding: 4px; }
+        .app-text { margin: 8px; text-decoration: underline; }\`;
+      document.head.append(style);
+    }`);
+    const css = (id, ...names) => p.evaluate(`(() => { const s = getComputedStyle(document.getElementById("${id}")); return ${JSON.stringify(names)}.map((n) => s.getPropertyValue(n)); })()`);
+    assertEqual(await css("app-box", "display", "padding-top", "margin-top", "flex-direction"), ["grid", "12px", "3px", "row-reverse"], "a Box with a class");
+    assertEqual(await css("app-button", "background-color", "border-top-width", "padding-top"), ["rgb(1, 2, 3)", "2px", "4px"], "a Button with a class");
+    assertEqual(await css("app-text", "margin-top", "text-decoration-line"), ["8px", "underline"], "a Text with a class");
+    assertEqual(await css("app-box-own", "display", "padding-top", "margin-top"), ["flex", "5px", "6px"], "a Box that sets these itself");
+    assertEqual(await css("app-button-own", "background-color", "border-top-width", "padding-top"), ["rgb(0, 255, 0)", "1px", "4px"], "a Button that sets some itself");
+    assertEqual(await css("app-stack", "display", "flex-direction"), ["grid", "column"], "a Stack is a column by choice");
+    // A rule for every element of a kind is no more than it was: with a class
+    // it is overridden just as without one.
+    assertEqual(await css("plain-button", "border-top-width", "padding-top"), ["0px", "0px"], "a Button without a class");
+    assertEqual(await css("bare", "display", "padding-top"), ["flex", "0px"], "a Box whose class has no rule");
   },
 
   async "script URLs are blocked in links"(p) {

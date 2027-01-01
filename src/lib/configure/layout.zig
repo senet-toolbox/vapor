@@ -45,6 +45,8 @@ pub fn configureLayouts(ui_node: *UINode, style: *const types.ResolvedStyle) u32
     } else if (ui_node.type == .FlexBox or ui_node.type == .Intersection) {
         // A Box, Stack or Section is flex without a .layout.
         Configuration.packed_layout.flex = .flex;
+        Configuration.packed_layout.yields_display = style.style_id != null;
+        Configuration.packed_layout.yields_direction = style.style_id != null and style.direction == null;
     }
 
     if (style.placement) |placement| Configuration.packed_layout.placement = placement;
@@ -231,6 +233,10 @@ pub fn configureMarginsPaddings(ui_node: *UINode, style: *const types.ResolvedSt
     // ** Packed Margins and Padding **
     if (style.padding) |padding| Configuration.packed_margins_paddings.padding = padding;
     if (style.margin) |margin| Configuration.packed_margins_paddings.margin = margin;
+    if (style.style_id != null) {
+        Configuration.packed_margins_paddings.yields_padding = style.padding == null;
+        Configuration.packed_margins_paddings.yields_margin = style.margin == null;
+    }
 
     // This is an expensive operation, since the the visual hash is quite large
     hash_mp = std.hash.XxHash32.hash(0, std.mem.asBytes(&Configuration.packed_margins_paddings));

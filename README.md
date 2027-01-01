@@ -658,8 +658,10 @@ file (e.g. Netlify `/* /app.html 200`); unknown paths then render your
 
 ## Releasing
 
-`addRelease` builds the site to deploy into `release/`. Call it from your
-`build.zig`, where `@import("vapor")` is vapor's build script:
+`addRelease` builds the site to deploy into `release/`. An app made with
+`metal vapor create` (metal 3.4.0 or later) has it: run `metal vapor release`. In
+another app, call it from your `build.zig`, where `@import("vapor")` is vapor's
+build script:
 
 ```zig
 const vapor = @import("vapor");

@@ -29,7 +29,6 @@ const PackedFieldPtrs = @import("UITree.zig").PackedFieldPtrs;
 const Packer = @import("packer.zig");
 const style_memo = @import("style_memo.zig");
 const buildClassString = @import("UITree.zig").buildClassString;
-const markStyleGroups = @import("UITree.zig").markStyleGroups;
 
 const Accessibility = @import("accessibility.zig");
 
@@ -90,12 +89,10 @@ fn resolvedStyle(elem_decl: ElemDecl, storage: *types.ResolvedStyle) ?*const typ
 }
 
 /// Packs `style` for `node`, and gives it its class attribute and style hash.
-/// With `may_be_unstyled`, an element whose style is the empty one gets no
-/// class attribute.
-fn applyStyle(node: *UINode, style: *const types.ResolvedStyle, elem_decl: *const ElemDecl, may_be_unstyled: bool) void {
+fn applyStyle(node: *UINode, style: *const types.ResolvedStyle, elem_decl: *const ElemDecl) void {
     // One with an `.inlineStyle`, or configured before, has its hash started.
     const key: ?u64 = if (node.style_hash == 0 and std.mem.allEqual(u32, &node.style_hashes, 0))
-        style_memo.keyOf(node, style, elem_decl, may_be_unstyled)
+        style_memo.keyOf(node, style, elem_decl)
     else
         null;
     if (key) |known| if (style_memo.get(known)) |result| {
@@ -109,7 +106,7 @@ fn applyStyle(node: *UINode, style: *const types.ResolvedStyle, elem_decl: *cons
         };
         return;
     };
-    packStyle(node, style, elem_decl, may_be_unstyled);
+    packStyle(node, style, elem_decl);
     if (key) |new| style_memo.put(new, .{
         .packed_field_ptrs = node.packed_field_ptrs.?,
         .style_hashes = node.style_hashes,
@@ -118,10 +115,7 @@ fn applyStyle(node: *UINode, style: *const types.ResolvedStyle, elem_decl: *cons
     });
 }
 
-/// The sum of the group hashes of a style that sets nothing.
-const empty_style_hash = 2316552965;
-
-fn packStyle(node: *UINode, style: *const types.ResolvedStyle, elem_decl: *const ElemDecl, may_be_unstyled: bool) void {
+fn packStyle(node: *UINode, style: *const types.ResolvedStyle, elem_decl: *const ElemDecl) void {
     node.packed_field_ptrs = PackedFieldPtrs{};
 
     const hash_l = configureLayouts(node, style);
@@ -148,14 +142,6 @@ fn packStyle(node: *UINode, style: *const types.ResolvedStyle, elem_decl: *const
         }
     }
 
-    // No style of its own and no `.class`: no class attribute. (The runtime
-    // reads none for a style hash of 0.)
-    if (may_be_unstyled and style.style_id == null and node.style_hash == empty_style_hash) {
-        markStyleGroups(&node.packed_field_ptrs.?, .{ 0, hash_l, hash_p, hash_mp, hash_v, hash_a, hash_i, hash_t, hash_r, hash_tv });
-        node.class = "";
-        node.style_hash = 0;
-        return;
-    }
     const class_hash = buildClassString(
         &node.packed_field_ptrs.?,
         node,
@@ -286,7 +272,7 @@ pub fn configure(ui_ctx: *UIContext, elem_decl: ElemDecl) *UINode {
     // current_open.finger_print +%= hashKey(current_open.uuid);
 
     if (style) |s| {
-        applyStyle(current_open, s, &elem_decl, true);
+        applyStyle(current_open, s, &elem_decl);
         Vapor.generator.writeInheritedHover(current_open);
     }
 
@@ -488,7 +474,7 @@ pub fn configureByNode(ui_node: ?*UINode, elem_decl: ElemDecl) *UINode {
 
     current_open.props_hash = current_open.finger_print;
 
-    applyStyle(current_open, style, &elem_decl, false);
+    applyStyle(current_open, style, &elem_decl);
     Vapor.generator.writeInheritedHover(current_open);
 
     current_open.state_type = elem_decl.state_type;

@@ -418,13 +418,6 @@ fn usedGroups(field_ptrs: *const PackedFieldPtrs, hashes: [10]u32) [10]u32 {
     return used;
 }
 
-/// Marks a node's style groups as used by this render even though it gets no
-/// class (its style is the empty one), so their shared data is not evicted
-/// while the node points at it.
-pub fn markStyleGroups(field_ptrs: *const PackedFieldPtrs, hashes: [10]u32) void {
-    markClasses(usedGroups(field_ptrs, hashes));
-}
-
 /// Marks the node's generated classes as used by this render (see ClassCache).
 fn markClasses(hashes: [10]u32) void {
     for (hashes[1..], class_types[1..]) |hash, class_type| {
