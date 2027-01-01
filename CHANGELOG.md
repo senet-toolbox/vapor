@@ -6,6 +6,13 @@ version and are listed with a migration note.
 
 ## [Unreleased]
 
+### Fixed
+
+- In prerendered pages, a `Form`, `FieldSet`, `SubmitButton`, table, `Video` and
+  some others were left out, with only their children written. The app then made
+  them anew below those, so a form was on the page twice. A prerendered form does
+  nothing when it is submitted before the app has loaded.
+
 ## [4.7.0] — 2027-01-01
 
 ### Changed

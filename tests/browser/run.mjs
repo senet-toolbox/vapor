@@ -1009,6 +1009,20 @@ const tests = {
     assertEqual(await p.evaluate(`document.getElementById("labelled-link").getAttribute("aria-label")`), "Go to page A", "the updated link's label");
   },
 
+  async "a form and a table are there once, prerendered too, and the form submits"(p) {
+    // Prerendered pages had the fields but no <form>, so the app made the
+    // whole form again below them.
+    await p.goto("/form");
+    await p.waitForText("sent", "Sent: 0");
+    const counts = await p.evaluate(`JSON.stringify(["form", "fieldset", "input", "button", "table", "td", "p"].map((tag) =>
+      document.querySelectorAll("#form-page " + tag).length))`);
+    assertEqual(counts, JSON.stringify([1, 1, 1, 1, 1, 1, 4]), "how many of each element");
+    assertEqual(await p.evaluate(`document.getElementById("the-cell").closest("table").id`), "the-table", "the cell's table");
+    assertEqual(await p.evaluate(`document.getElementById("in-form").form.id`), "the-form", "the field's form");
+    await p.click("the-submit");
+    await p.waitForText("sent", "Sent: 1");
+  },
+
   async ".onResize follows its element, and a removed or rebuilt one leaves no stale observer"(p) {
     // The runtime kept observing elements whose callback vapor had dropped,
     // and wasm reported "Resize Ctx Callback Not found" for each of them.

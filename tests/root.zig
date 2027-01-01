@@ -994,6 +994,57 @@ test "prerendered headings and list items are well-formed" {
     try std.testing.expect(std.mem.indexOf(u8, html, "\"\">") == null);
 }
 
+fn FormTablePage() void {
+    Vapor.Form(docEventHandler, .{}).id("the-form").children({
+        Vapor.FieldSet().id("the-fieldset").children({
+            Vapor.Text("inside").end();
+        });
+        Vapor.SubmitButton().id("the-submit").children({
+            Vapor.Text("Send").end();
+        });
+    });
+    Vapor.Table().id("the-table").children({
+        Vapor.TableHeader().children({
+            Vapor.TableRow().children({
+                Vapor.TableHead().id("the-head").children({});
+            });
+        });
+        Vapor.TableBody().children({
+            Vapor.TableRow().children({
+                Vapor.TableCell().id("the-cell").children({
+                    Vapor.Text("cell").end();
+                });
+            });
+        });
+    });
+}
+
+// Only some elements were written. Of a form there were the fields but no
+// <form>, so the runtime made the whole form anew below them.
+test "prerendered pages have every element, closed" {
+    Vapor.init(.{});
+    Vapor.Animation.new();
+    Vapor.lib.resetRerender();
+    Vapor.Animation.removal_queue.clearRetainingCapacity();
+    Vapor.Page(.{ .route = "/html-form-table" }, FormTablePage, null);
+    const root = try renderRoute("/root/html-form-table");
+
+    var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer out.deinit();
+    Vapor.Testing.HtmlGenerator.renderTree(root, &out.writer);
+    const html = out.written();
+    for ([_][]const u8{ "the-form", "the-fieldset", "the-submit", "the-table", "the-head", "the-cell" }) |id| {
+        var buf: [64]u8 = undefined;
+        const attribute = try std.fmt.bufPrint(&buf, " id=\"{s}\"", .{id});
+        try std.testing.expectEqual(1, std.mem.count(u8, html, attribute));
+    }
+    inline for (.{ "form", "fieldset", "button", "table", "thead", "tbody", "tr", "th", "td" }) |tag| {
+        const opened = std.mem.count(u8, html, "<" ++ tag ++ " ");
+        try std.testing.expect(opened > 0);
+        try std.testing.expectEqual(opened, std.mem.count(u8, html, "</" ++ tag ++ ">"));
+    }
+}
+
 test "html escaping leaves ordinary text untouched" {
     var buf: [512]u8 = undefined;
 

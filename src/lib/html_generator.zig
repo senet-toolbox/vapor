@@ -189,10 +189,11 @@ fn writeAllProps(ui_node: *UINode) void {
     if (ui_node.accessibility) emit(Accessibility.nodeAttributeString(ui_node));
 
     if (ui_node.type != .Graphic and ui_node.type != .Icon) {
-        if (ui_node.type == .Image) {
-            writeOptionalProp(" src", ui_node.href);
-        } else {
-            writeOptionalProp(" href", ui_node.href);
+        switch (ui_node.type) {
+            .Image, .LazyImage, .PreImage => writeOptionalProp(" src", ui_node.href),
+            // The runtime makes these anew, which would load them twice.
+            .Iframe, .Video => {},
+            else => writeOptionalProp(" href", ui_node.href),
         }
     } else if (ui_node.type == .Graphic and mode_options.static_mode) {
         writeOptionalProp(" src", ui_node.href);
@@ -471,6 +472,65 @@ pub fn createSvgClose() void {
     emit("</svg>");
 }
 
+/// The tag of the elements that need nothing but their attributes, text and
+/// children. It has to be the tag the runtime makes (create_element.js). Null
+/// for `Null()`, which is no element.
+fn otherTag(element_type: @FieldType(UINode, "type")) ?[]const u8 {
+    return switch (element_type) {
+        .Noop => null,
+        .Form => "form",
+        .FieldSet => "fieldset",
+        .SubmitButton => "button",
+        .Select => "select",
+        .SelectItem => "option",
+        .Table => "table",
+        .TableHeader => "thead",
+        .TableBody => "tbody",
+        .TableRow => "tr",
+        .TableHead => "th",
+        .TableCell => "td",
+        .Header => "h1",
+        .Span => "span",
+        .TextGradient => "p",
+        .JsonEditor => "textarea",
+        .Canvas => "canvas",
+        .Video => "video",
+        .Iframe => "iframe",
+        .LazyImage, .PreImage => "img",
+        .EmbedLink, .EmbedIcon => "link",
+        else => "div",
+    };
+}
+
+fn isVoidTag(tag: []const u8) bool {
+    return std.mem.eql(u8, tag, "img") or std.mem.eql(u8, tag, "link");
+}
+
+/// Writes the opening tag and the text of an element `otherTag` names. Every
+/// element must be written: the runtime takes over a prerendered element by
+/// its id, and one it does not find it makes anew, next to the children that
+/// were written without it.
+fn createOtherOpen(ui_node: *UINode) void {
+    const tag = otherTag(ui_node.type) orelse return;
+    emit("<");
+    emit(tag);
+    writeAllProps(ui_node);
+    // Until the app has taken over, submitting does nothing. The browser's own
+    // submit would load the page again with the fields in its URL.
+    if (ui_node.type == .Form) emit(" method=\"dialog\"");
+    emit(">");
+    if (isVoidTag(tag)) return;
+    if (ui_node.text) |text| writeEscaped(text);
+}
+
+fn createOtherClose(ui_node: *UINode) void {
+    const tag = otherTag(ui_node.type) orelse return;
+    if (isVoidTag(tag)) return;
+    emit("</");
+    emit(tag);
+    emit(">");
+}
+
 /// Writes the opening tag for `ui_node` by element type.
 pub fn createElementOpen(ui_node: *UINode) void {
     switch (ui_node.type) {
@@ -549,9 +609,7 @@ pub fn createElementOpen(ui_node: *UINode) void {
             createDivOpen(ui_node);
         },
 
-        else => {
-            // createDivOpen(ui_node);
-        },
+        else => createOtherOpen(ui_node),
     }
 }
 
@@ -616,7 +674,10 @@ pub fn createElementClose(ui_node: *UINode) void {
             createDivClose();
         },
 
-        else => {},
+        // Written whole when opened.
+        .Text, .TextFmt, .TextField, .TextArea, .Label => {},
+
+        else => createOtherClose(ui_node),
     }
 }
 

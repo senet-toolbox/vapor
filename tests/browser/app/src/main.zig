@@ -30,6 +30,7 @@ pub export fn init() void {
     Vapor.Page(.{ .route = "/list" }, list, null);
     Vapor.Page(.{ .route = "/cond" }, cond, null);
     Vapor.Page(.{ .route = "/input" }, input, null);
+    Vapor.Page(.{ .route = "/form" }, form, null);
     Vapor.Page(.{ .route = "/numbers" }, numbers, null);
     Vapor.Page(.{ .route = "/escape" }, escape, null);
     Vapor.Page(.{ .route = "/a" }, pageA, null);
@@ -606,6 +607,43 @@ fn input() void {
         });
         Button(noop, .{}).id("labelled-button").ariaLabel("Do nothing").children({
             Text("Nothing").end();
+        });
+    });
+}
+
+// ── /form : a form and a table ────────────────────────────────────────────
+
+var sent: u32 = 0;
+
+fn send(evt: *Vapor.Event) void {
+    // Or the browser loads the page again.
+    evt.preventDefault();
+    sent += 1;
+    // A form's submit does not render by itself.
+    Vapor.cycle();
+}
+
+fn form() void {
+    Box().id("form-page").children({
+        TextFmt("Sent: {d}", .{sent}).id("sent").end();
+        Vapor.Form(send, .{}).id("the-form").children({
+            // Without an id of its own: one with an id was found and moved.
+            Text("Your name").end();
+            Vapor.FieldSet().id("the-fieldset").children({
+                TextField(.string).id("in-form").bind(&name).end();
+            });
+            Vapor.SubmitButton().id("the-submit").children({
+                Text("Send").end();
+            });
+        });
+        Vapor.Table().id("the-table").children({
+            Vapor.TableBody().children({
+                Vapor.TableRow().children({
+                    Vapor.TableCell().id("the-cell").children({
+                        Text("cell").end();
+                    });
+                });
+            });
         });
     });
 }
