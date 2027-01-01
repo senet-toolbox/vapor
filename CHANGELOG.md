@@ -6,6 +6,8 @@ version and are listed with a migration note.
 
 ## [Unreleased]
 
+## [4.6.0] — 2026-12-31
+
 ### Changed
 
 - On an element with a `.class`, your class's own rules now override vapor's
