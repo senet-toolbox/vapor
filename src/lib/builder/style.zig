@@ -368,7 +368,7 @@ pub fn border(self: *const Self, value: types.Border) Self {
 pub fn borderStyle(self: *const Self, value: types.BorderStyle) Self {
     var n = self.*;
     const v = n.editVisual();
-    var b = v.border orelse types.Border{};
+    var b = v.border orelse Components.borderFromStyle(self) orelse types.Border{};
     b.style = value;
     v.border = b;
     return n;
@@ -377,7 +377,7 @@ pub fn borderStyle(self: *const Self, value: types.BorderStyle) Self {
 pub fn radius(self: *const Self, value: types.BorderRadius) Self {
     var n = self.*;
     const v = n.editVisual();
-    var b = v.border orelse types.Border{};
+    var b = v.border orelse Components.borderFromStyle(self) orelse types.Border{};
     b.radius = value;
     v.border = b;
     return n;
@@ -392,7 +392,9 @@ pub fn colorMix(self: *const Self, value: types.ColorMix) Self {
 
 pub fn duration(self: *const Self, value: u32) Self {
     var n = self.*;
-    n._transition = .{ .duration = value };
+    var t = n._transition orelse Components.fromStyle(self, "transition") orelse types.Transition{};
+    t.duration = value;
+    n._transition = t;
     return n;
 }
 

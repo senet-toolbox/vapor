@@ -11,6 +11,7 @@ const Style = types.Style;
 const ElementDecl = types.ElementDeclaration;
 const Color = types.Color;
 const Element = @import("element.zig").Element;
+const Components = @import("components.zig");
 const utils = @import("utils.zig");
 const hashKey = utils.hashKey;
 const DynamicObject = @import("dynamic.zig");
@@ -30,7 +31,7 @@ pub const TextFieldBuilder = struct {
     _bind_update_fn: ?*const fn (*anyopaque, *Vapor.Event) void = null,
     _on_change_cb: ?Vapor.ErasedEventCallback = null,
 
-    _font_family: []const u8 = "",
+    _font_family: ?[]const u8 = null,
     _value: ?*anyopaque = null,
     _text_field_type: types.InputTypes = .none,
     _text_field_params: ?types.TextFieldParams = null,
@@ -61,7 +62,7 @@ pub const TextFieldBuilder = struct {
     _flex_wrap: ?types.FlexWrap = null,
     _interactive: ?types.Interactive = null,
     _transition: ?types.Transition = null,
-    _direction: types.Direction = .row,
+    _direction: ?types.Direction = null,
     _scroll: ?types.Scroll = null,
     _inlineStyle: ?[]const u8 = null,
     _class: ?[]const u8 = null,
@@ -591,19 +592,29 @@ pub const TextFieldBuilder = struct {
         if (self._used_style) return;
         // Vapor.LifeCycle.close({});
         var resolved: types.ResolvedStyle = if (self._style) |style_ptr| .from(style_ptr) else .{};
-        if (resolved.position == null) resolved.position = self._pos;
-        if (resolved.visual == null) resolved.visual = if (self._visual) |*own| own else null;
-        if (resolved.interactive == null) resolved.interactive = if (self._interactive) |*own| own else null;
-        if (resolved.child_gap == null) resolved.child_gap = self._child_gap;
-        if (resolved.padding == null) resolved.padding = self._padding;
-        if (resolved.layout == null) resolved.layout = self._layout;
-        if (resolved.margin == null) resolved.margin = self._margin;
-        if (resolved.size == null) resolved.size = self._size;
-        if (resolved.transition == null) resolved.transition = self._transition;
-        if (resolved.flex_wrap == null) resolved.flex_wrap = self._flex_wrap;
-        resolved.direction = self._direction;
-        if (resolved.font_family == null) resolved.font_family = self._font_family;
-        if (resolved.scroll == null) resolved.scroll = self._scroll;
+        var visual: types.Visual = .{};
+        if (self._visual) |*own| {
+            if (resolved.visual) |base| visual = base.*;
+            Components.overlay(types.Visual, &visual, own);
+            resolved.visual = &visual;
+        }
+        var interactive: types.Interactive = .{};
+        if (self._interactive) |*own| {
+            if (resolved.interactive) |base| interactive = base.*;
+            Components.overlayInteractive(&interactive, own);
+            resolved.interactive = &interactive;
+        }
+        if (self._pos) |v| resolved.position = v;
+        if (self._child_gap) |v| resolved.child_gap = v;
+        if (self._padding) |v| resolved.padding = v;
+        if (self._layout) |v| resolved.layout = v;
+        if (self._margin) |v| resolved.margin = v;
+        if (self._size) |v| resolved.size = v;
+        if (self._transition) |v| resolved.transition = v;
+        if (self._flex_wrap) |v| resolved.flex_wrap = v;
+        resolved.direction = self._direction orelse resolved.direction orelse .row;
+        resolved.font_family = self._font_family orelse resolved.font_family orelse "";
+        if (self._scroll) |v| resolved.scroll = v;
 
         if (self._id) |_id| {
             resolved.id = _id;

@@ -6,6 +6,22 @@ version and are listed with a migration note.
 
 ## [Unreleased]
 
+### Changed
+
+- Calls chained on an element now override its `.style(...)` for everything, as
+  documented. `.padding`, `.margin`, `.spacing`, `.width`, `.pos`, `.transition`,
+  `.scroll`, `.fontFamily` and a few others used to lose to the style, and with a
+  `.visual` in the style `.fontStyle`, `.textDecoration`, `.shadow`, `.outline`,
+  `.transform`, `.blur` and `.animation` did nothing. A call that sets one part
+  (`.pl`, `.width`, `.zIndex`, `.radius`, `.duration`) keeps the rest of the style's
+  value. If an element has both and looked right, check it: the chained call now
+  takes effect.
+
+### Fixed
+
+- `.hover` and `.focusVisible` on a `Text` whose `.style` also has an `.interactive`
+  were ignored.
+
 ## [4.6.0] — 2026-12-31
 
 ### Changed

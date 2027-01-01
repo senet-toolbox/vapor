@@ -1691,6 +1691,85 @@ test "padding and margin shorthands keep the sides they do not set" {
     try std.testing.expectEqual(T.Margin{ .bottom = 9, .left = 2, .right = 2 }, field_mp.margin);
 }
 
+const shared_style = Vapor.Style{
+    .padding = .all(8),
+    .margin = .all(3),
+    .size = .{ .width = .px(10), .height = .px(20) },
+    .position = .{ .type = .absolute, .top = .px(5), .z_index = 4 },
+    .child_gap = 3,
+    .direction = .column,
+    .transition = .{ .duration = 100, .delay = 50 },
+    .show_scrollbar = true,
+    .visual = .{ .font_size = 20, .border = .solid(.all(2), .black, .all(6)), .blur = 3 },
+    .interactive = .{ .hover = .{ .opacity = 0.5, .font_size = 11 } },
+};
+fn OverridePage() void {
+    Vapor.Box().style(&shared_style).children({});
+    Vapor.Box().style(&shared_style).padding(.all(32)).margin(.all(33)).spacing(34).width(.px(35)).zIndex(9)
+        .duration(36).fontStyle(.italic).radius(.all(12)).hover(.{ .font_size = 12 }).children({});
+    Vapor.Box().style(&shared_style).pl(1).mt(-2).height(.px(7)).children({});
+    Vapor.Text("t").style(&shared_style).fontSize(44).textDecoration(.underline).hover(.{ .font_size = 13 }).end();
+    Vapor.TextField(.string).style(&shared_style).pl(1).fontSize(45).width(.px(36)).end();
+    // Chained before `.style`, it still wins.
+    Vapor.Box().padding(.all(40)).style(&shared_style).children({});
+}
+
+test "chained calls override a shared style, and keep what they do not set" {
+    Vapor.init(.{});
+    Vapor.lib.resetRerender();
+    Vapor.Animation.removal_queue.clearRetainingCapacity();
+    Vapor.Page(.{ .route = "/override" }, OverridePage, null);
+    const root = try renderRoute("/root/override");
+    const eq = std.testing.expectEqual;
+    const T = Vapor.Types;
+    const fields = struct {
+        fn f(parent: anytype, i: u32) !@TypeOf(parent.packed_field_ptrs.?) {
+            const node = Vapor.lib.getUINodeChild(parent, i) orelse return error.MissingNode;
+            return node.packed_field_ptrs.?;
+        }
+    }.f;
+
+    const plain = try fields(root, 0);
+    try eq(T.Padding.all(8), plain.margins_paddings_ptr.?.padding);
+    try eq(@as(u8, 3), plain.visual_ptr.?.blur);
+
+    const over = try fields(root, 1);
+    try eq(T.Padding.all(32), over.margins_paddings_ptr.?.padding);
+    try eq(T.Margin.all(33), over.margins_paddings_ptr.?.margin);
+    try eq(@as(u8, 34), over.layout_ptr.?.spacing);
+    try eq(@as(f32, 35), over.layout_ptr.?.size.width.size.min);
+    try eq(@as(f32, 20), over.layout_ptr.?.size.height.size.min);
+    try eq(@as(i16, 9), over.position_ptr.?.z_index);
+    try eq(@as(f32, 5), over.position_ptr.?.top.value);
+    const visual = over.visual_ptr.?;
+    try eq(@as(u32, 36), visual.transitions.duration);
+    try eq(@as(u32, 50), visual.transitions.delay);
+    try eq(@as(u8, 20), visual.font_size);
+    try eq(T.FontStyle.italic, visual.font_style);
+    try eq(@as(u8, 3), visual.blur);
+    try eq(@as(u8, 2), visual.border_thickness.top);
+    try eq(@as(u8, 12), visual.border_radius.top_left);
+    try eq(@as(u8, 12), over.interactive_ptr.?.hover.font_size);
+
+    const part = try fields(root, 2);
+    try eq(T.Padding{ .top = 8, .bottom = 8, .right = 8, .left = 1 }, part.margins_paddings_ptr.?.padding);
+    try eq(T.Margin{ .top = -2, .bottom = 3, .left = 3, .right = 3 }, part.margins_paddings_ptr.?.margin);
+    try eq(@as(f32, 10), part.layout_ptr.?.size.width.size.min);
+    try eq(@as(f32, 7), part.layout_ptr.?.size.height.size.min);
+
+    const text = try fields(root, 3);
+    try eq(@as(u8, 44), text.visual_ptr.?.font_size);
+    try eq(@as(u8, 13), text.interactive_ptr.?.hover.font_size);
+
+    const field = try fields(root, 4);
+    try eq(T.Padding{ .top = 8, .bottom = 8, .right = 8, .left = 1 }, field.margins_paddings_ptr.?.padding);
+    try eq(@as(u8, 45), field.visual_ptr.?.font_size);
+    try eq(@as(f32, 36), field.layout_ptr.?.size.width.size.min);
+
+    const before = try fields(root, 5);
+    try eq(T.Padding.all(40), before.margins_paddings_ptr.?.padding);
+}
+
 var cache_width: f32 = 100;
 fn CachePage() void {
     Vapor.Box().id("cached").width(.px(cache_width)).height(.px(10)).children({});

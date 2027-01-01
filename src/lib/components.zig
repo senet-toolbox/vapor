@@ -151,88 +151,69 @@ pub fn createNode(elem_decl: ElementDecl) *UINode {
 // Shared style-merge logic — compiled ONCE, not per generic instantiation
 // ============================================================
 
-fn mergeVisualFields(target: *types.Visual, source: *const types.Visual) void {
-    if (source.background != null) target.background = source.background;
-    if (source.fill != null) target.fill = source.fill;
-    if (source.stroke != null) target.stroke = source.stroke;
-    if (source.border != null) target.border = source.border;
-    if (source.text_color != null) target.text_color = source.text_color;
-    if (source.font_size != null) target.font_size = source.font_size;
-    if (source.font_weight != null) target.font_weight = source.font_weight;
-    if (source.letter_spacing != null) target.letter_spacing = source.letter_spacing;
-    if (source.line_height != null) target.line_height = source.line_height;
-    if (source.text_transform != null) target.text_transform = source.text_transform;
-    if (source.overflow_wrap != null) target.overflow_wrap = source.overflow_wrap;
-    if (source.white_space != null) target.white_space = source.white_space;
-    if (source.opacity != null) target.opacity = source.opacity;
-    if (source.ellipsis != null) target.ellipsis = source.ellipsis;
-    if (source.shadow != null) target.shadow = source.shadow;
-    if (source.cursor != null) target.cursor = source.cursor;
-    if (source.layer != null) target.layer = source.layer;
-    if (source.layers != null) target.layers = source.layers;
-    if (source.text_shadow != null) target.text_shadow = source.text_shadow;
+/// Every field `source` sets, over `target`'s.
+pub fn overlay(comptime T: type, target: *T, source: *const T) void {
+    inline for (@typeInfo(T).@"struct".field_names) |name| {
+        if (@field(source, name) != null) @field(target, name) = @field(source, name);
+    }
 }
 
-fn mergeHoverVisualFields(target: *types.Visual, source: *const types.Visual) void {
-    mergeVisualFields(target, source);
-    if (source.animation != null) target.animation = source.animation;
-    if (source.animation_name != null) target.animation_name = source.animation_name;
+/// A builder's own hover and focus styles over those of a `.style`.
+pub fn overlayInteractive(target: *types.Interactive, source: *const types.Interactive) void {
+    const base_hover = target.hover;
+    overlay(types.Interactive, target, source);
+    if (base_hover) |base| if (source.hover) |*own| {
+        target.hover = base;
+        overlay(types.Visual, &target.hover.?, own);
+    };
 }
 
 /// The builder's chained style over the one given to `.style`, if any.
 /// Overrides of a group both have are merged into the builder's box.
 pub fn resolveStyle(b: *const ComponentBuilder, include_extended: bool, include_aspect_ratio: bool) types.ResolvedStyle {
     var s: types.ResolvedStyle = if (b._style) |base| .from(base) else .{};
-    if (s.position == null) s.position = b._pos;
 
     if (b._visual) |own| {
         if (s.visual) |base| {
             var merged = base.*;
-            mergeVisualFields(&merged, own);
-            if (include_extended and b._edges != null) merged.edges = b._edges;
+            overlay(types.Visual, &merged, own);
             own.* = merged;
-        } else if (include_extended) {
-            own.edges = b._edges;
         }
+        if (include_extended and b._edges != null) own.edges = b._edges;
         s.visual = own;
     }
 
     if (b._interactive) |own| {
         if (s.interactive) |base| {
-            if (include_extended) {
-                var merged = base.*;
-                if (own.hover) |*hover| {
-                    if (merged.hover) |*target| mergeHoverVisualFields(target, hover) else merged.hover = hover.*;
-                }
-                if (own.focus_visible) |*focus_visible| merged.focus_visible = focus_visible.*;
-                own.* = merged;
-                s.interactive = own;
-            }
-        } else {
-            s.interactive = own;
+            var merged = base.*;
+            overlayInteractive(&merged, own);
+            own.* = merged;
         }
+        s.interactive = own;
     }
 
     s.target_visual = b._target_visual;
-    if (s.child_gap == null) s.child_gap = b._child_gap;
-    if (s.transform_origin == null) s.transform_origin = b._transform_origin;
-    if (s.padding == null) s.padding = b._padding;
-    if (s.flex_type == null) s.flex_type = b._flex_type;
-    if (b._layout) |l| s.layout = l;
-    if (b._placement) |pl| s.placement = pl;
-    if (s.margin == null) s.margin = b._margin;
-    if (s.size == null) s.size = b._size;
-    if (s.transition == null) s.transition = b._transition;
-    if (s.flex_wrap == null) s.flex_wrap = b._flex_wrap;
-    if (s.shrink == null) s.shrink = b._shrink;
-    if (s.max_lines == null) s.max_lines = b._max_lines;
-    if (b._direction) |d| s.direction = d;
-    if (s.list_style == null) s.list_style = b._list_style;
-    if (s.font_family == null) s.font_family = b._font_family;
-    if (s.scroll == null) s.scroll = b._scroll;
-    if (s.show_scrollbar == null) s.show_scrollbar = b._show_scrollbar;
+    if (b._pos) |v| s.position = v;
+    if (b._child_gap) |v| s.child_gap = v;
+    if (b._transform_origin) |v| s.transform_origin = v;
+    if (b._padding) |v| s.padding = v;
+    // Every builder has a flex type, so only `.hidden` says something.
+    if (s.flex_type == null or b._flex_type == .hidden) s.flex_type = b._flex_type;
+    if (b._layout) |v| s.layout = v;
+    if (b._placement) |v| s.placement = v;
+    if (b._margin) |v| s.margin = v;
+    if (b._size) |v| s.size = v;
+    if (b._transition) |v| s.transition = v;
+    if (b._flex_wrap) |v| s.flex_wrap = v;
+    if (b._shrink) |v| s.shrink = v;
+    if (b._max_lines) |v| s.max_lines = v;
+    if (b._direction) |v| s.direction = v;
+    if (b._list_style) |v| s.list_style = v;
+    if (b._font_family) |v| s.font_family = v;
+    if (b._scroll) |v| s.scroll = v;
+    if (b._show_scrollbar) |v| s.show_scrollbar = v;
     if (include_aspect_ratio) {
-        if (s.aspect_ratio == null) s.aspect_ratio = b._aspect_ratio;
+        if (b._aspect_ratio) |v| s.aspect_ratio = v;
     }
     if (b._flex_type == .center) {
         s.layout = .center;
@@ -244,6 +225,19 @@ pub fn resolveStyle(b: *const ComponentBuilder, include_extended: bool, include_
     if (b._anchor) |anchor| s.anchor = anchor;
     if (b._responsive) |responsive| s.responsive = responsive;
     return s;
+}
+
+/// What `.style` sets for `field`, for a method that changes one part of it
+/// (`.pl`, `.width`, `.zIndex`) to start from.
+pub fn fromStyle(b: anytype, comptime field: []const u8) @FieldType(Vapor.Style, field) {
+    const base = b._style orelse return null;
+    return @field(base, field);
+}
+
+/// The border `.style` sets, for `.radius` and `.borderStyle` to start from.
+pub fn borderFromStyle(b: anytype) ?types.Border {
+    const visual = fromStyle(b, "visual") orelse return null;
+    return visual.border;
 }
 
 /// Copies a Text element's string into persistent memory, reusing the copy
@@ -1017,6 +1011,8 @@ pub const ComponentBuilder = struct {
     }
 
     /// A shared `Vapor.Style` to start from; the chained methods override it.
+    /// Put it first: `.pl`, `.width`, `.radius` and others that set one part of a
+    /// value keep the rest of the style's.
     pub inline fn style(self: *const Self, style_ptr: *const Vapor.Style) Self {
         return StyleMethods.style(self, style_ptr);
     }

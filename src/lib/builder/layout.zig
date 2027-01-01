@@ -37,7 +37,7 @@ pub fn showScrollBar(self: *const Self, show: bool) Self {
 
 pub fn pos(self: *const Self, position: types.Position) Self {
     var n = self.*;
-    var p = n._pos orelse types.Position{};
+    var p = n._pos orelse Components.fromStyle(self, "position") orelse types.Position{};
     p.top = position.top;
     p.right = position.right;
     p.bottom = position.bottom;
@@ -49,7 +49,7 @@ pub fn pos(self: *const Self, position: types.Position) Self {
 
 pub fn zIndex(self: *const Self, z_index: ?i16) Self {
     var n = self.*;
-    var p = n._pos orelse types.Position{};
+    var p = n._pos orelse Components.fromStyle(self, "position") orelse types.Position{};
     p.z_index = z_index;
     n._pos = p;
     return n;
@@ -104,35 +104,35 @@ pub fn padding(self: *const Self, value: types.Padding) Self {
 
 pub fn pl(self: *const Self, value: u8) Self {
     var n = self.*;
-    if (n._padding == null) n._padding = .{};
+    if (n._padding == null) n._padding = Components.fromStyle(self, "padding") orelse .{};
     n._padding.?.left = value;
     return n;
 }
 
 pub fn pr(self: *const Self, value: u8) Self {
     var n = self.*;
-    if (n._padding == null) n._padding = .{};
+    if (n._padding == null) n._padding = Components.fromStyle(self, "padding") orelse .{};
     n._padding.?.right = value;
     return n;
 }
 
 pub fn pt(self: *const Self, value: u8) Self {
     var n = self.*;
-    if (n._padding == null) n._padding = .{};
+    if (n._padding == null) n._padding = Components.fromStyle(self, "padding") orelse .{};
     n._padding.?.top = value;
     return n;
 }
 
 pub fn pb(self: *const Self, value: u8) Self {
     var n = self.*;
-    if (n._padding == null) n._padding = .{};
+    if (n._padding == null) n._padding = Components.fromStyle(self, "padding") orelse .{};
     n._padding.?.bottom = value;
     return n;
 }
 
 pub fn padX(self: *const Self, value: u8) Self {
     var n = self.*;
-    if (n._padding == null) n._padding = .{};
+    if (n._padding == null) n._padding = Components.fromStyle(self, "padding") orelse .{};
     n._padding.?.left = value;
     n._padding.?.right = value;
     return n;
@@ -140,7 +140,7 @@ pub fn padX(self: *const Self, value: u8) Self {
 
 pub fn padY(self: *const Self, value: u8) Self {
     var n = self.*;
-    if (n._padding == null) n._padding = .{};
+    if (n._padding == null) n._padding = Components.fromStyle(self, "padding") orelse .{};
     n._padding.?.top = value;
     n._padding.?.bottom = value;
     return n;
@@ -148,35 +148,35 @@ pub fn padY(self: *const Self, value: u8) Self {
 
 pub fn mt(self: *const Self, value: i16) Self {
     var n = self.*;
-    if (n._margin == null) n._margin = .{};
+    if (n._margin == null) n._margin = Components.fromStyle(self, "margin") orelse .{};
     n._margin.?.top = value;
     return n;
 }
 
 pub fn mb(self: *const Self, value: i16) Self {
     var n = self.*;
-    if (n._margin == null) n._margin = .{};
+    if (n._margin == null) n._margin = Components.fromStyle(self, "margin") orelse .{};
     n._margin.?.bottom = value;
     return n;
 }
 
 pub fn ml(self: *const Self, value: i16) Self {
     var n = self.*;
-    if (n._margin == null) n._margin = .{};
+    if (n._margin == null) n._margin = Components.fromStyle(self, "margin") orelse .{};
     n._margin.?.left = value;
     return n;
 }
 
 pub fn mr(self: *const Self, value: i16) Self {
     var n = self.*;
-    if (n._margin == null) n._margin = .{};
+    if (n._margin == null) n._margin = Components.fromStyle(self, "margin") orelse .{};
     n._margin.?.right = value;
     return n;
 }
 
 pub fn my(self: *const Self, value: i16) Self {
     var n = self.*;
-    if (n._margin == null) n._margin = .{};
+    if (n._margin == null) n._margin = Components.fromStyle(self, "margin") orelse .{};
     n._margin.?.top = value;
     n._margin.?.bottom = value;
     return n;
@@ -184,7 +184,7 @@ pub fn my(self: *const Self, value: i16) Self {
 
 pub fn mx(self: *const Self, value: i16) Self {
     var n = self.*;
-    if (n._margin == null) n._margin = .{};
+    if (n._margin == null) n._margin = Components.fromStyle(self, "margin") orelse .{};
     n._margin.?.left = value;
     n._margin.?.right = value;
     return n;
@@ -248,7 +248,7 @@ pub fn size(self: *const Self, dim: types.Size) Self {
     var n = self.*;
     var next = dim;
     // A bound set by .minWidth and the like stays unless `dim` sets its own.
-    if (n._size) |previous| {
+    if (n._size orelse Components.fromStyle(self, "size")) |previous| {
         if (next.min_width.unit == .none) next.min_width = previous.min_width;
         if (next.max_width.unit == .none) next.max_width = previous.max_width;
         if (next.min_height.unit == .none) next.min_height = previous.min_height;
@@ -260,22 +260,16 @@ pub fn size(self: *const Self, dim: types.Size) Self {
 
 pub fn hw(self: *const Self, height_value: types.Sizing, width_value: types.Sizing) Self {
     var n = self.*;
-    if (n._size == null) {
-        n._size = .{ .width = width_value, .height = height_value };
-    } else {
-        n._size.?.width = width_value;
-        n._size.?.height = height_value;
-    }
+    if (n._size == null) n._size = Components.fromStyle(self, "size") orelse .{};
+    n._size.?.width = width_value;
+    n._size.?.height = height_value;
     return n;
 }
 
 pub fn width(self: *const Self, length: types.Sizing) Self {
     var n = self.*;
-    if (n._size == null) {
-        n._size = .{ .width = length };
-    } else {
-        n._size.?.width = length;
-    }
+    if (n._size == null) n._size = Components.fromStyle(self, "size") orelse .{};
+    n._size.?.width = length;
     return n;
 }
 
@@ -286,7 +280,7 @@ pub fn minWidth(self: *const Self, min: types.Sizing) Self {
         Vapor.report.err("minWidth: only .percent and .px sizes are supported; ignored", .{});
         return self.*;
     };
-    if (n._size == null) n._size = .{};
+    if (n._size == null) n._size = Components.fromStyle(self, "size") orelse .{};
     n._size.?.min_width = bound;
     return n;
 }
@@ -298,18 +292,15 @@ pub fn maxWidth(self: *const Self, max: types.Sizing) Self {
         Vapor.report.err("maxWidth: only .percent and .px sizes are supported; ignored", .{});
         return self.*;
     };
-    if (n._size == null) n._size = .{};
+    if (n._size == null) n._size = Components.fromStyle(self, "size") orelse .{};
     n._size.?.max_width = bound;
     return n;
 }
 
 pub fn height(self: *const Self, length: types.Sizing) Self {
     var n = self.*;
-    if (n._size == null) {
-        n._size = .{ .height = length };
-    } else {
-        n._size.?.height = length;
-    }
+    if (n._size == null) n._size = Components.fromStyle(self, "size") orelse .{};
+    n._size.?.height = length;
     return n;
 }
 
@@ -320,7 +311,7 @@ pub fn minHeight(self: *const Self, min: types.Sizing) Self {
         Vapor.report.err("minHeight: only .percent and .px sizes are supported; ignored", .{});
         return self.*;
     };
-    if (n._size == null) n._size = .{};
+    if (n._size == null) n._size = Components.fromStyle(self, "size") orelse .{};
     n._size.?.min_height = bound;
     return n;
 }
@@ -332,7 +323,7 @@ pub fn maxHeight(self: *const Self, max: types.Sizing) Self {
         Vapor.report.err("maxHeight: only .percent and .px sizes are supported; ignored", .{});
         return self.*;
     };
-    if (n._size == null) n._size = .{};
+    if (n._size == null) n._size = Components.fromStyle(self, "size") orelse .{};
     n._size.?.max_height = bound;
     return n;
 }

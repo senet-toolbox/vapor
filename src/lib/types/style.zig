@@ -76,7 +76,7 @@ pub const Visual = struct {
 
     fill: ?types.Color = null,
     stroke: ?types.Color = null,
-    blur: ?u8 = 0,
+    blur: ?u8 = null,
 
     caret: ?types.Caret = null,
 

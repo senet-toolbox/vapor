@@ -4,6 +4,7 @@
 
 const TextFieldMod = @import("../text_field.zig");
 const Self = TextFieldMod.TextFieldBuilder;
+const Components = @import("../components.zig");
 const std = @import("std");
 const types = @import("../types.zig");
 const Vapor = @import("../vapor.zig");
@@ -133,7 +134,7 @@ pub fn bold(self: *const Self) Self {
 
 pub fn pos(self: *const Self, position: types.Position) Self {
     var new_self: Self = self.*;
-    var new_position = new_self._pos orelse types.Position{};
+    var new_position = new_self._pos orelse Components.fromStyle(self, "position") orelse types.Position{};
     new_position.top = position.top;
     new_position.right = position.right;
     new_position.bottom = position.bottom;
@@ -145,7 +146,7 @@ pub fn pos(self: *const Self, position: types.Position) Self {
 
 pub fn zIndex(self: *const Self, z_index: ?i16) Self {
     var new_self: Self = self.*;
-    var position = new_self._pos orelse types.Position{};
+    var position = new_self._pos orelse Components.fromStyle(self, "position") orelse types.Position{};
     position.z_index = z_index;
     new_self._pos = position;
     return new_self;
@@ -306,43 +307,35 @@ pub fn padding(self: *const Self, value: types.Padding) Self {
 
 pub fn pl(self: *const Self, value: u8) Self {
     var new_self: Self = self.*;
-    if (new_self._padding == null) {
-        new_self._padding = .{};
-    }
+    if (new_self._padding == null) new_self._padding = Components.fromStyle(self, "padding") orelse .{};
     new_self._padding.?.left = value;
     return new_self;
 }
 
 pub fn pr(self: *const Self, value: u8) Self {
     var new_self: Self = self.*;
-    if (new_self._padding == null) {
-        new_self._padding = .{};
-    }
+    if (new_self._padding == null) new_self._padding = Components.fromStyle(self, "padding") orelse .{};
     new_self._padding.?.right = value;
     return new_self;
 }
 
 pub fn pt(self: *const Self, value: u8) Self {
     var new_self: Self = self.*;
-    if (new_self._padding == null) {
-        new_self._padding = .{};
-    }
+    if (new_self._padding == null) new_self._padding = Components.fromStyle(self, "padding") orelse .{};
     new_self._padding.?.top = value;
     return new_self;
 }
 
 pub fn pb(self: *const Self, value: u8) Self {
     var new_self: Self = self.*;
-    if (new_self._padding == null) {
-        new_self._padding = .{};
-    }
+    if (new_self._padding == null) new_self._padding = Components.fromStyle(self, "padding") orelse .{};
     new_self._padding.?.bottom = value;
     return new_self;
 }
 
 pub fn padX(self: *const Self, value: u8) Self {
     var new_self: Self = self.*;
-    if (new_self._padding == null) new_self._padding = .{};
+    if (new_self._padding == null) new_self._padding = Components.fromStyle(self, "padding") orelse .{};
     new_self._padding.?.left = value;
     new_self._padding.?.right = value;
     return new_self;
@@ -350,7 +343,7 @@ pub fn padX(self: *const Self, value: u8) Self {
 
 pub fn padY(self: *const Self, value: u8) Self {
     var new_self: Self = self.*;
-    if (new_self._padding == null) new_self._padding = .{};
+    if (new_self._padding == null) new_self._padding = Components.fromStyle(self, "padding") orelse .{};
     new_self._padding.?.top = value;
     new_self._padding.?.bottom = value;
     return new_self;
@@ -372,35 +365,35 @@ pub fn margin(self: *const Self, value: types.Margin) Self {
 
 pub fn mt(self: *const Self, value: i16) Self {
     var new_self: Self = self.*;
-    if (new_self._margin == null) new_self._margin = .{};
+    if (new_self._margin == null) new_self._margin = Components.fromStyle(self, "margin") orelse .{};
     new_self._margin.?.top = value;
     return new_self;
 }
 
 pub fn mb(self: *const Self, value: i16) Self {
     var new_self: Self = self.*;
-    if (new_self._margin == null) new_self._margin = .{};
+    if (new_self._margin == null) new_self._margin = Components.fromStyle(self, "margin") orelse .{};
     new_self._margin.?.bottom = value;
     return new_self;
 }
 
 pub fn ml(self: *const Self, value: i16) Self {
     var new_self: Self = self.*;
-    if (new_self._margin == null) new_self._margin = .{};
+    if (new_self._margin == null) new_self._margin = Components.fromStyle(self, "margin") orelse .{};
     new_self._margin.?.left = value;
     return new_self;
 }
 
 pub fn mr(self: *const Self, value: i16) Self {
     var new_self: Self = self.*;
-    if (new_self._margin == null) new_self._margin = .{};
+    if (new_self._margin == null) new_self._margin = Components.fromStyle(self, "margin") orelse .{};
     new_self._margin.?.right = value;
     return new_self;
 }
 
 pub fn my(self: *const Self, value: i16) Self {
     var new_self: Self = self.*;
-    if (new_self._margin == null) new_self._margin = .{};
+    if (new_self._margin == null) new_self._margin = Components.fromStyle(self, "margin") orelse .{};
     new_self._margin.?.top = value;
     new_self._margin.?.bottom = value;
     return new_self;
@@ -408,7 +401,7 @@ pub fn my(self: *const Self, value: i16) Self {
 
 pub fn mx(self: *const Self, value: i16) Self {
     var new_self: Self = self.*;
-    if (new_self._margin == null) new_self._margin = .{};
+    if (new_self._margin == null) new_self._margin = Components.fromStyle(self, "margin") orelse .{};
     new_self._margin.?.left = value;
     new_self._margin.?.right = value;
     return new_self;
@@ -422,32 +415,23 @@ pub fn size(self: *const Self, dim: types.Size) Self {
 
 pub fn hw(self: *const Self, height_value: types.Sizing, width_value: types.Sizing) Self {
     var new_self: Self = self.*;
-    if (new_self._size == null) {
-        new_self._size = .{ .width = width_value, .height = height_value };
-    } else {
-        new_self._size.?.width = width_value;
-        new_self._size.?.height = height_value;
-    }
+    if (new_self._size == null) new_self._size = Components.fromStyle(self, "size") orelse .{};
+    new_self._size.?.width = width_value;
+    new_self._size.?.height = height_value;
     return new_self;
 }
 
 pub fn width(self: *const Self, length: types.Sizing) Self {
     var new_self: Self = self.*;
-    if (new_self._size == null) {
-        new_self._size = .{ .width = length };
-    } else {
-        new_self._size.?.width = length;
-    }
+    if (new_self._size == null) new_self._size = Components.fromStyle(self, "size") orelse .{};
+    new_self._size.?.width = length;
     return new_self;
 }
 
 pub fn height(self: *const Self, length: types.Sizing) Self {
     var new_self: Self = self.*;
-    if (new_self._size == null) {
-        new_self._size = .{ .height = length };
-    } else {
-        new_self._size.?.height = length;
-    }
+    if (new_self._size == null) new_self._size = Components.fromStyle(self, "size") orelse .{};
+    new_self._size.?.height = length;
     return new_self;
 }
 
@@ -462,7 +446,7 @@ pub fn border(self: *const Self, value: types.Border) Self {
 pub fn radius(self: *const Self, value: types.BorderRadius) Self {
     var new_self: Self = self.*;
     var visual = new_self._visual orelse types.Visual{};
-    var b = visual.border orelse types.Border{};
+    var b = visual.border orelse Components.borderFromStyle(self) orelse types.Border{};
     b.radius = value;
     visual.border = b;
     new_self._visual = visual;
@@ -471,7 +455,9 @@ pub fn radius(self: *const Self, value: types.BorderRadius) Self {
 
 pub fn duration(self: *const Self, value: u32) Self {
     var new_self: Self = self.*;
-    new_self._transition = .{ .duration = value };
+    var t = new_self._transition orelse Components.fromStyle(self, "transition") orelse types.Transition{};
+    t.duration = value;
+    new_self._transition = t;
     return new_self;
 }
 
